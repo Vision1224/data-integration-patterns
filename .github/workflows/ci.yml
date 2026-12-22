@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Test
+        run: python -m pytest
+      - name: CLI smoke test
+        run: |
+          dip generate --out data/raw --version 1
+          dip run --db warehouse.db --source-dir data/raw --batch-size 50
+          dip run --db warehouse.db --source-dir data/raw
+          dip verify --db warehouse.db
+      - name: Recovery demo
+        run: python examples/crash_recovery.py

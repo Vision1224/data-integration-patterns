@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Generated runtime artifacts
+data/
+warehouse.db
+warehouse.db-*
+.demo/
+*.log
+.pytest_cache/
