@@ -19,7 +19,8 @@ import sqlite3
 import pytest
 
 from conftest import Warehouse
-from dip import db, runlog, schema, verify
+from dip import db, repair, runlog, schema, verify
+from dip.entities import SPECS
 from dip.pipeline import Hooks, Pipeline, PipelineConfig
 
 
@@ -250,4 +251,157 @@ def test_the_cli_maps_a_lost_lease_to_exit_two(monkeypatch, tmp_path, capsys) ->
     code = cli.main(["run", "--db", str(tmp_path / "w.db"), "--source-dir", str(tmp_path / "raw")])
 
     assert code == 2
-    assert "nothing further was written" in capsys.readouterr().err
+    assert "was superseded" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------------
+# Finalisation: a takeover after the last batch must not become a false success.
+
+
+def steal_at_finalisation(warehouse: Warehouse) -> tuple:
+    """Hook that takes over once the last batch has committed.
+
+    ``max_batches=1`` makes the orders batch the final one, so the takeover lands
+    between the last commit and ``close_run`` - the window the review identified.
+    """
+    stolen: list[runlog.RunHandle] = []
+
+    def steal(entity: str, seq: int, count: int) -> None:
+        if entity == "orders" and seq == 0 and not stolen:
+            force_expiry(warehouse)
+            stolen.append(start(warehouse, lease_seconds=300))
+
+    return steal, stolen
+
+
+def finalisation_config(warehouse: Warehouse) -> PipelineConfig:
+    return PipelineConfig(
+        db_path=warehouse.db_path,
+        source_dir=warehouse.source_dir,
+        batch_size=25,
+        max_batches=1,
+    )
+
+
+def run_statuses(warehouse: Warehouse) -> dict[str, int]:
+    return {
+        row["status"]: row["n"]
+        for row in warehouse.rows("SELECT status, COUNT(*) AS n FROM etl_run GROUP BY status")
+    }
+
+
+def test_a_takeover_before_finalisation_cannot_report_success(warehouse) -> None:
+    warehouse.generate(version=1)
+    steal, stolen = steal_at_finalisation(warehouse)
+
+    with Pipeline(finalisation_config(warehouse), hooks=Hooks(on_batch_commit=steal)) as pipeline:
+        with pytest.raises(runlog.LeaseLost):
+            pipeline.run()  # a RunResult here would be a false success
+
+    assert stolen, "the takeover happened after the last batch committed"
+    for entity in ("customers", "orders"):
+        committed = warehouse.count(
+            f"SELECT COALESCE(SUM(loaded), 0) FROM etl_batch WHERE entity = '{entity}'"
+        )
+        assert committed > 0
+        assert warehouse.count(f"SELECT COUNT(*) FROM {entity}") == committed, (
+            "committed batches survive the refused finalisation"
+        )
+
+
+def test_a_takeover_before_finalisation_keeps_the_aborted_status(warehouse) -> None:
+    warehouse.generate(version=1)
+    steal, stolen = steal_at_finalisation(warehouse)
+
+    with Pipeline(finalisation_config(warehouse), hooks=Hooks(on_batch_commit=steal)) as pipeline:
+        with pytest.raises(runlog.LeaseLost):
+            pipeline.run()
+
+    statuses = run_statuses(warehouse)
+    assert "succeeded" not in statuses, "the superseded run is never marked succeeded"
+    assert "failed" not in statuses, "the superseded run keeps the aborted verdict"
+    assert statuses.get("aborted") == 1
+    assert statuses.get("running") == 1, "the new owner still holds the lease"
+
+
+def test_the_cli_exits_two_when_superseded_before_finalisation(warehouse, monkeypatch, capsys) -> None:
+    """Real CLI, real pipeline, real takeover - only the hook is injected."""
+    from dip import cli
+
+    warehouse.generate(version=1)
+    steal, stolen = steal_at_finalisation(warehouse)
+
+    class StealingPipeline(Pipeline):
+        def __init__(self, config: PipelineConfig) -> None:
+            super().__init__(config, hooks=Hooks(on_batch_commit=steal))
+
+    monkeypatch.setattr(cli, "Pipeline", StealingPipeline)
+    code = cli.main([
+        "run",
+        "--db", str(warehouse.db_path),
+        "--source-dir", str(warehouse.source_dir),
+        "--batch-size", "25",
+        "--max-batches", "1",
+    ])
+    captured = capsys.readouterr()
+
+    assert stolen
+    assert code == 2, "a superseded run must not exit 0"
+    assert "status=succeeded" not in captured.out
+    assert "was superseded" in captured.err
+
+
+def test_a_superseded_replay_cannot_report_success(warehouse, monkeypatch) -> None:
+    warehouse.generate(version=1)
+    warehouse.run(batch_size=50)  # seeds the quarantine replay works on
+
+    real = repair._replay_entity
+    stolen: list[runlog.RunHandle] = []
+    last_entity = SPECS[-1].name
+
+    def spy(conn, pipeline, spec, handle):
+        result = real(conn, pipeline, spec, handle)  # the real replay work
+        if spec.name == last_entity and not stolen:
+            force_expiry(warehouse)
+            stolen.append(start(warehouse, lease_seconds=300))
+        return result
+
+    monkeypatch.setattr(repair, "_replay_entity", spy)
+
+    conn = warehouse.connect()
+    try:
+        with pytest.raises(runlog.LeaseLost):
+            repair.replay(conn, "sales")
+    finally:
+        conn.close()
+
+    assert stolen
+    replay_runs = warehouse.rows("SELECT status FROM etl_run WHERE mode = 'replay'")
+    assert [row["status"] for row in replay_runs] == ["aborted"], (
+        "the superseded replay is aborted, never succeeded"
+    )
+
+
+def test_the_cli_replay_exits_two_when_superseded(warehouse, monkeypatch, capsys) -> None:
+    from dip import cli
+
+    warehouse.generate(version=1)
+    warehouse.run(batch_size=50)
+
+    real = repair._replay_entity
+    stolen: list[runlog.RunHandle] = []
+    last_entity = SPECS[-1].name
+
+    def spy(conn, pipeline, spec, handle):
+        result = real(conn, pipeline, spec, handle)
+        if spec.name == last_entity and not stolen:
+            force_expiry(warehouse)
+            stolen.append(start(warehouse, lease_seconds=300))
+        return result
+
+    monkeypatch.setattr(repair, "_replay_entity", spy)
+    code = cli.main(["quarantine", "replay", "--db", str(warehouse.db_path)])
+
+    assert stolen
+    assert code == 2
+    assert "replay was superseded" in capsys.readouterr().err

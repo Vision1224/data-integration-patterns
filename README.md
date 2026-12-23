@@ -219,7 +219,7 @@ src/dip/
 examples/         three runnable programs
 scripts/          crash_worker.py - the chaos tool used by the recovery demo
 docs/             architecture, patterns, operations runbook
-tests/            173 deterministic tests
+tests/            178 deterministic tests
 ```
 
 ## Design notes and limits

@@ -42,7 +42,7 @@ def replay(
         raise
 
     with db.transaction(conn):
-        runlog.finish_run(conn, handle, "succeeded")
+        runlog.close_run(conn, handle, "succeeded")
     return summary
 
 

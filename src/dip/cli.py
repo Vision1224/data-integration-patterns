@@ -158,7 +158,9 @@ def cmd_run(args) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except runlog.LeaseLost as exc:
-        print(f"error: {exc}; nothing further was written", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
+        print("the run was superseded: only batches committed before the takeover are kept",
+              file=sys.stderr)
         return 2
 
     if args.json:
@@ -351,7 +353,16 @@ def cmd_quarantine_list(args) -> int:
 
 def cmd_quarantine_replay(args) -> int:
     conn = _connect(args)
-    summary = repair.replay(conn, args.pipeline, args.entity)
+    try:
+        summary = repair.replay(conn, args.pipeline, args.entity)
+    except runlog.PipelineBusy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except runlog.LeaseLost as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        print("the replay was superseded: only batches committed before the takeover are kept",
+              file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(summary, indent=2))
     else:

@@ -10,10 +10,12 @@ python -m dip verify --db warehouse.db || alert "warehouse verification failed"
 `run` exits `0` on success, `1` on an unhandled error, `2` when another run holds the
 lease. Treat `2` as "try again later", not as a failure.
 
-Exit `2` also covers a run that was superseded while it was working: the message reads
-`no longer owns pipeline ...; nothing further was written`. That run is already closed as
-`aborted` by the process that took over, and everything it committed before the takeover
-is intact. Just re-run.
+Exit `2` also covers a run that was superseded while it was working, including a
+takeover that lands after the final batch but before the run is closed: the message reads
+`no longer owns pipeline ...`, followed by `the run was superseded: only batches
+committed before the takeover are kept`. That run is already closed as `aborted` by the
+process that took over, and everything it committed is intact. Just re-run. A superseded
+run never exits `0`, so a green cron job means the run really finished.
 
 ## An interrupted run
 

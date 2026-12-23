@@ -80,6 +80,10 @@ keep writing after another process has taken over. The lease therefore carries a
   before touching data, counters or the checkpoint;
 * `finish_run` refuses to finalise a superseded run, so the `aborted` verdict written by
   the new owner is not overwritten by the old process's `failed`.
+* Success paths finalise through `runlog.close_run`, which raises `LeaseLost` when the
+  lease has moved on. Reporting success from a superseded run would print `succeeded`
+  and exit `0` while the run row says `aborted` - a false success, and the last window a
+  takeover can open.
 
 Renewal is bounded: once per batch, inside the batch transaction, not per row.
 

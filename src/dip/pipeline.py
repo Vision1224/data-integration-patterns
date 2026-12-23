@@ -143,7 +143,7 @@ class Pipeline:
             raise
 
         with db.transaction(self.conn):
-            runlog.finish_run(self.conn, handle, "succeeded")
+            runlog.close_run(self.conn, handle, "succeeded")
         result.status = "succeeded"
         return result
 

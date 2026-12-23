@@ -57,6 +57,9 @@ docs/          architecture, patterns, operations
   `db.connect`. Tests that deliberately corrupt data disable it first.
 * `etl_run` counters are incremented per batch, so an aborted run still reports the work
   it committed.
+* Success paths must finalise with `runlog.close_run`, never with `finish_run` alone:
+  `finish_run` returns `False` on a takeover, and ignoring that value turns a superseded
+  run into a reported success and an exit code of 0.
 * Every write transaction must start with `runlog.assert_lease(conn, handle)`. It renews
   the lease and proves ownership with the fencing token in one statement; skipping it
   reintroduces the stale-writer bug (see `tests/test_lease.py`).

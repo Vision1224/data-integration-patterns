@@ -158,6 +158,22 @@ def finish_run(
     return cursor.rowcount == 1
 
 
+def close_run(
+    conn: sqlite3.Connection, handle: RunHandle, status: str, error: str | None = None
+) -> None:
+    """Finalise the run, refusing to report success after a takeover.
+
+    ``finish_run`` returns ``False`` when another run owns the lease. A caller that
+    ignores that value reports success and exits ``0`` while the run row says
+    ``aborted`` - a false success. Success paths must come through here instead.
+    """
+    if not finish_run(conn, handle, status, error):
+        raise LeaseLost(
+            f"run {handle.run_id} no longer owns pipeline {handle.pipeline!r}: "
+            "another run took over before it could be finalised"
+        )
+
+
 def record_batch_progress(
     conn: sqlite3.Connection,
     handle: RunHandle,
