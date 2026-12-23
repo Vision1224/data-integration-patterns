@@ -13,7 +13,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+SRC = ROOT / "src"
+if SRC.is_dir() and str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))  # source checkout; an installed package needs nothing
 
 from dip import db, load, quarantine, synth, verify  # noqa: E402
 from dip.pipeline import Pipeline, PipelineConfig  # noqa: E402

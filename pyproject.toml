@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dip-etl"
-version = "1.0.0"
+version = "1.1.0"
 description = "A small, complete ETL toolkit on Python + SQLite: extraction, transformation, validation, incremental loading, quarantine and crash-safe checkpoints."
 readme = "README.md"
 requires-python = ">=3.11"

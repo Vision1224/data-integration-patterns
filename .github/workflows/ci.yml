@@ -1,12 +1,12 @@
 name: ci
 
-# EES #3: reviewed refs only (pull request into main, and main itself), read-only
-# token, bounded runtime, immutable action pins.
+# EES #3: reviewed refs only (pull requests, and main itself), read-only token,
+# bounded runtime, immutable action pins. Pull requests into any branch are checked so
+# a stacked PR is verified against its own base.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -42,5 +42,50 @@ jobs:
           dip run --db warehouse.db --source-dir data/raw --batch-size 50
           dip run --db warehouse.db --source-dir data/raw
           dip verify --db warehouse.db
+      - name: Reconciliation gate
+        run: dip reconcile --db warehouse.db --source-dir data/raw
+      - name: Snapshot and restore
+        run: |
+          dip backup --db warehouse.db --out "$RUNNER_TEMP/snapshot"
+          dip restore --db "$RUNNER_TEMP/restored.db" --from "$RUNNER_TEMP/snapshot"
+          dip verify --db "$RUNNER_TEMP/restored.db"
+          dip reconcile --db "$RUNNER_TEMP/restored.db" --source-dir data/raw
+      - name: Installation self-test
+        run: dip selftest
       - name: Recovery demo
         run: python examples/crash_recovery.py
+      - name: Release demonstration
+        run: python examples/release_demo.py --workdir "$RUNNER_TEMP/release"
+      - name: Evidence
+        run: |
+          cat "$RUNNER_TEMP/release/evidence.json"
+          cat "$RUNNER_TEMP/snapshot/manifest.json"
+
+  package:
+    # Installation verification that starts from the artifact, not from the source tree.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel --outdir dist
+      - name: Install into a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/venv/bin/dip" --version
+      - name: Installation self-test from the wheel
+        run: '"$RUNNER_TEMP/venv/bin/dip" selftest'
+      - name: The wheel declares no runtime dependencies
+        run: '"$RUNNER_TEMP/venv/bin/python" scripts/check_install.py'
