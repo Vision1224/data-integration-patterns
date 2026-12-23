@@ -123,14 +123,65 @@ lookback costs re-reading and nothing else.
 
 ## Restoring from a backup
 
-The database is one file plus its WAL. Copy both, or checkpoint first:
-
-```sql
-PRAGMA wal_checkpoint(TRUNCATE);
+```bash
+dip backup --db warehouse.db --out backups/pre-v3 --label "before feed v3"
 ```
 
-After a restore, `dip verify` tells you whether the copy is internally consistent, and
-the next run resumes from whatever checkpoint the copy contains.
+The snapshot directory holds `warehouse.db` and `manifest.json`. The database is
+checkpointed out of WAL, so it is a single self-contained file; the manifest records the
+SHA-256, the counts, the checkpoints and the result of `dip verify` at snapshot time.
+
+```bash
+dip restore --db warehouse.db --from backups/pre-v3
+```
+
+`restore` checks the artifact against its manifest first and refuses anything that does
+not match (`3`). It refuses to replace a database whose pipeline lease is live (`2`)
+unless `--force` is given, because the running process holds the old file open and its
+work would be dropped. It copies the artifact next to the target, checkpoints the target's
+own WAL into its main file, removes its stale `-wal`/`-shm` files and only then renames
+the new file into place - one atomic switch, so a crash mid-restore leaves either the old
+database or the new one. Any lease row the snapshot captured is expired (never deleted,
+so the fence keeps increasing), and then `dip verify` runs on the result.
+
+After a restore, the next run resumes from whatever checkpoint the copy contains:
+
+```bash
+dip run --db warehouse.db --source-dir data/raw
+dip verify --db warehouse.db
+dip reconcile --db warehouse.db --source-dir data/raw
+```
+
+Restoring into a new path is the safe rehearsal:
+
+```bash
+dip restore --db rehearsal.db --from backups/pre-v3
+dip verify --db rehearsal.db
+```
+
+## Confirming the warehouse agrees with the source
+
+`dip verify` only proves internal consistency. To compare against the feed itself:
+
+```bash
+dip reconcile --db warehouse.db --source-dir data/raw
+```
+
+`reconcile` re-reads the feed, re-applies the transform and validation rules to the
+landing payloads, and diffs the result with the curated tables. Exit `1` means the
+warehouse and the feed disagree; the failing check names say which way:
+
+| Failure | Meaning |
+| --- | --- |
+| `source_keys_accounted_*` | source keys are in neither the warehouse nor the quarantine |
+| `no_phantom_keys_*` | curated rows that the feed does not contain |
+| `projection_matches_warehouse_*` | a landed payload re-derives to a different value |
+| `checkpoint_within_feed_*` | the watermark sits past the newest source position |
+| `checkpoint_covers_landed_*` | the watermark is past a key that was never landed |
+
+`backlog_*` is informational and counts what is still ahead of the checkpoint. Reconcile
+against a quiet pipeline; a live lease is reported so the numbers are not mistaken for a
+finished load.
 
 ## Monitoring queries
 

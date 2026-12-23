@@ -183,3 +183,48 @@ and reconciles them, including a checksum recomputation. Nine tests corrupt the 
 in specific ways and assert that the matching check fails.
 
 `src/dip/verify.py`, `tests/test_verify.py`.
+
+## 15. Reconciliation against the source
+
+**Problem.** Internal consistency is not agreement with the source. A loader that writes
+the wrong value leaves every record inside the warehouse consistent with every other, so
+`verify` passes and the number published is wrong.
+
+**Pattern.** A second checker with the opposite dependency: it reads the *feed*, groups
+the landing zone by natural key, re-applies the same transform and validation rules to the
+newest landed payload, and diffs the result with the curated row column by column. It
+shares the rules - those are the definition of correct - but never the writer. It also
+accounts for every source key as loaded, quarantined or backlog, and refuses to accept a
+watermark that sits past data it never landed.
+
+**Cost.** A full feed scan. That is why it is a release gate rather than a monitoring
+probe, and why a live lease is reported in the output.
+
+`src/dip/reconcile.py`, `tests/test_reconcile.py`.
+
+## 16. Verified snapshot, guarded restore
+
+**Problem.** A backup is a promise. Restoring a corrupt or mismatched file silently, or
+onto a database whose writer is still running, turns a recovery into a second incident.
+
+**Pattern.** The artifact carries its own description: `manifest.json` holds the SHA-256,
+size, row counts, checkpoints, ledger totals, fence values and the result of `verify`. The
+copy is taken with SQLite's online backup API (one consistent snapshot, not a file copy)
+and checkpointed out of WAL so it is a single self-contained file. Restore checks the
+manifest first, refuses a live lease, removes the previous database's `-wal`/`-shm` before
+renaming the new file into place, expires (never deletes) the snapshot's lease row so the
+fence keeps increasing, and then verifies the result.
+
+`src/dip/backup.py`, `tests/test_backup.py`.
+
+## 17. Failure injection as a first-class tool
+
+**Problem.** A recovery test written with a raised exception exercises the `except` block,
+not the crash. It proves the wrong thing.
+
+**Pattern.** Ship the chaos tool inside the package (`python -m dip.chaos`), have it
+`SIGKILL` itself at a chosen batch and point, and let the demos and tests spawn it. No
+cleanup runs, so what SQLite leaves on disk is what a power loss would leave. Because it
+lives in the package, the demonstration also works from an installed wheel.
+
+`src/dip/chaos.py`, `tests/test_recovery.py`, `examples/release_demo.py`.

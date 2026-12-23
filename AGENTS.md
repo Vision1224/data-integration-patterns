@@ -4,7 +4,7 @@ Repository knowledge for future sessions. Keep it short and factual.
 
 ## What this repository is
 
-A dependency-free Python + SQLite ETL toolkit (`src/dip`) with a CLI (`dip`), three
+A dependency-free Python + SQLite ETL toolkit (`src/dip`) with a CLI (`dip`), four
 runnable examples, a chaos script and a deterministic test suite. See `README.md`.
 
 ## Commands
@@ -14,9 +14,15 @@ export PYTHONPATH=src          # or: pip install -e ".[dev]"
 python -m dip generate --out data/raw --version 1
 python -m dip run --db warehouse.db --source-dir data/raw --batch-size 50
 python -m dip status
-python -m dip verify           # exit 1 on any failed check
-python -m pytest               # 163 tests, ~7s
+python -m dip verify           # internal consistency, exit 1 on any failed check
+python -m dip reconcile --db warehouse.db --source-dir data/raw   # source agreement
+python -m dip backup --db warehouse.db --out backups/pre-v2
+python -m dip restore --db restored.db --from backups/pre-v2
+python -m dip selftest         # installation check, ~1s, no network
+python -m pytest               # 219 tests, ~12s
+python examples/release_demo.py      # SIGKILL, recovery, backup, restore, resume
 python examples/crash_recovery.py
+python -m dip.chaos --db warehouse.db --source-dir data/raw --entity orders --batch 2
 ```
 
 ## Conventions that matter
@@ -24,6 +30,10 @@ python examples/crash_recovery.py
 * **No SQL is ever assembled at run time.** Values are bound parameters; identifiers come
   from `src/dip/entities.py` or a literal dict. `tests/test_security.py` enforces this
   with an `ast` walk - a new `execute(f"...")` will fail the suite.
+* **The library never spawns a process.** `import subprocess` / `os.system` in `src/dip`
+  fails `test_the_library_does_not_shell_out`. Demos and tests may spawn; the package may
+  not. That is why `dip selftest` proves installation, restart and restore, while the
+  hard-kill evidence lives in `examples/release_demo.py` and `tests/test_recovery.py`.
 * **One transaction per batch.** Data, ledger, checkpoint and run counters commit
   together (`pipeline._process_batch`). Do not move any of those writes outside it: the
   recovery guarantees in `docs/architecture.md` depend on that boundary.
@@ -31,20 +41,31 @@ python examples/crash_recovery.py
   ledgers; treat it as a schema change.
 * **Determinism.** `synth.py` must stay seeded and clock-free. Tests assert exact counts
   (116 customers, 294 orders loaded from feed v1), so a change to the generator or the
-  rules means updating those numbers in `tests/test_pipeline.py` and `tests/test_cli.py`.
+  rules means updating those numbers in `tests/test_pipeline.py`, `tests/test_cli.py`,
+  `tests/test_selftest.py` and `examples/release_demo.py`.
 * **Verification is independent.** `verify.py` must not import the loader's logic beyond
   `batch_checksum`, otherwise a write-path bug hides itself.
+* **Reconciliation shares the rules, not the writer.** `reconcile.py` may use `extract`
+  (the source reader), `transform` and `validate`; it must never import `pipeline` or
+  `load`. `projection_hash` must equal `load.record_hash` - a test pins them together.
+* **`reconcile` and `backup` are read-only.** Neither takes the lease, writes a row nor
+  advances a checkpoint, so both can run beside a live pipeline. `tests/test_reconcile.py`
+  and `tests/test_backup.py` assert it.
+* **A restore is offline and refuses first.** Live lease without `--force`, missing
+  manifest, checksum mismatch, counts mismatch, newer schema: all refusals, all before the
+  target is touched.
 * Docstrings explain *why*; the code shows *what*.
 
 ## Layout
 
 ```
 src/dip/       library (extract, transform, validate, load, quarantine, repair,
-               checkpoint, runlog, pipeline, verify, synth, cli)
+               checkpoint, runlog, pipeline, verify, reconcile, backup, selftest,
+               chaos, synth, cli)
 tests/         pytest suite; conftest.Warehouse is the harness
-examples/      quickstart, incremental_and_repair, crash_recovery
-scripts/       crash_worker.py - SIGKILL a run at a chosen point
-docs/          architecture, patterns, operations
+examples/      quickstart, incremental_and_repair, crash_recovery, release_demo
+scripts/       crash_worker.py - wrapper around `python -m dip.chaos`
+docs/          architecture, patterns, operations, release
 ```
 
 ## Gotchas
@@ -63,5 +84,14 @@ docs/          architecture, patterns, operations
 * Every write transaction must start with `runlog.assert_lease(conn, handle)`. It renews
   the lease and proves ownership with the fencing token in one statement; skipping it
   reintroduces the stale-writer bug (see `tests/test_lease.py`).
-* The lease defaults to 300s. `scripts/crash_worker.py` uses 0s to model a restart after
-  the TTL, which is why recovery tests do not sleep.
+* The lease defaults to 300s. `dip.chaos` defaults to 0s to model a restart after the
+  TTL, which is why recovery tests do not sleep.
+* A backup is written with journal mode `DELETE`, so the artifact is one file. Opening a
+  target database for the lease check can create or clear `-shm`/`-wal`; `restore` removes
+  both before renaming the snapshot into place, and reports what it removed.
+* `restore` expires the snapshot's lease row instead of deleting it: deleting would drop
+  the fence counter and let an old writer match nothing but reset the sequence.
+* `db.connect` creates the database if it is missing. `reconcile`, `backup` and `restore`
+  therefore check for the file first rather than silently creating an empty warehouse.
+* `python -m dip.chaos` needs the package importable: set `PYTHONPATH=src` in a checkout.
+  `scripts/crash_worker.py` and the demos do that for you.

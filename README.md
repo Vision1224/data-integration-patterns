@@ -4,6 +4,10 @@ A small, complete ETL toolkit in Python and SQLite. It extracts from CSV feeds,
 transforms and validates each record, loads incrementally, quarantines what it cannot
 accept, and recovers correctly when a process dies in the middle of a batch.
 
+It also carries the checks a release needs: a reconciliation between the source and the
+warehouse, a verified snapshot and restore, an installation self-test, and a
+demonstration that kills a real process and then proves recovery worked.
+
 There are no services to run and no dependencies beyond the standard library. The
 whole pipeline is one database file plus a directory of CSV files.
 
@@ -34,8 +38,12 @@ VERIFIED
 | Duplicate prevention | `src/dip/load.py`, `src/dip/pipeline.py` | `tests/test_pipeline.py::test_repeated_execution_never_duplicates` |
 | Atomic checkpoints | `src/dip/pipeline.py` (`_process_batch`) | `tests/test_pipeline.py::test_a_failed_batch_rolls_back_completely` |
 | Rejected-record quarantine | `src/dip/quarantine.py`, `src/dip/repair.py` | `tests/test_pipeline.py::test_quarantine_replay_loads_a_record_once_its_parent_arrives` |
-| Failure recovery | `src/dip/runlog.py`, `scripts/crash_worker.py` | `tests/test_recovery.py` (real `SIGKILL`) |
+| Failure recovery | `src/dip/runlog.py`, `src/dip/chaos.py` | `tests/test_recovery.py` (real `SIGKILL`) |
 | Synthetic datasets | `src/dip/synth.py` | byte-identical output for a fixed seed |
+| Source reconciliation | `src/dip/reconcile.py` | `tests/test_reconcile.py` (a tampered value fails here and passes `verify`) |
+| Verified backup and restore | `src/dip/backup.py` | `tests/test_backup.py` (tampered artifact, live lease, stale WAL) |
+| Installation self-test | `src/dip/selftest.py` | `tests/test_selftest.py` |
+| Release demonstration | `examples/release_demo.py` | `tests/test_release_demo.py` (real `SIGKILL`, restore, resume) |
 
 ## Install and run
 
@@ -54,6 +62,15 @@ python -m dip generate --out data/raw --version 1
 python -m dip run --db warehouse.db --source-dir data/raw
 python -m dip status
 python -m dip verify
+python -m dip reconcile --source-dir data/raw
+```
+
+To check an installation - from a checkout or from a wheel - run the self-test. It
+builds a throwaway warehouse, verifies it, reconciles it, snapshots it, restores it and
+resumes from the restored copy:
+
+```bash
+dip selftest                  # 12 checks, no network, ~1 second
 ```
 
 ## The five-minute tour
@@ -75,8 +92,14 @@ python -m dip run --db warehouse.db --source-dir data/raw
 # 5. the customer that was missing has arrived: replay the quarantine
 python -m dip quarantine replay --db warehouse.db --entity orders
 
-# 6. prove the warehouse is consistent
+# 6. prove the warehouse is consistent, and that it agrees with the source
 python -m dip verify --db warehouse.db
+python -m dip reconcile --db warehouse.db --source-dir data/raw
+
+# 7. take a verified snapshot, then restore it somewhere else
+python -m dip backup --db warehouse.db --out backups/after-v2
+python -m dip restore --db restored.db --from backups/after-v2
+python -m dip verify --db restored.db
 ```
 
 ## Command reference
@@ -93,9 +116,13 @@ python -m dip verify --db warehouse.db
 | `dip quarantine discard --id N` | retire a record permanently |
 | `dip quarantine export --out FILE` | export rejected records to CSV |
 | `dip reset [--entity E] --yes` | clear checkpoints (disaster recovery) |
+| `dip reconcile --source-dir DIR [--json]` | compare the feed with the warehouse; exit code 1 on a mismatch |
+| `dip backup --out DIR [--label TEXT] [--json]` | write a verified snapshot plus `manifest.json` |
+| `dip restore --from DIR [--force] [--json]` | replace the warehouse with a snapshot, after checking it |
+| `dip selftest [--workdir DIR] [--json]` | verify this installation end to end |
 
-Exit codes: `0` success, `1` verification failure, `2` pipeline busy or a refused
-confirmation.
+Exit codes: `0` success, `1` verification failure, `2` pipeline busy (or a restore
+blocked by a live lease), `3` a backup artifact that does not match its manifest.
 
 ## How the pieces fit
 
@@ -178,6 +205,97 @@ so a feed that keeps sending the same broken record occupies one row with a risi
 payload and promotes anything that now passes - typically because a missing parent
 arrived. `dip quarantine discard` retires a record permanently.
 
+### Two kinds of verification
+
+`dip verify` asks whether the warehouse is consistent with itself: every landed row is
+accounted for once, every batch checksum recomputes, every checkpoint covers what
+committed, no curated row exists without a landing record.
+
+`dip reconcile` asks the harder question - does the warehouse agree with the *source*?
+It re-reads the CSV feed, re-applies the published transform and validation rules to the
+payloads that were landed, and compares the result with the curated row, column by
+column. It also accounts for every source key as loaded, quarantined or still pending.
+
+The two are independent on purpose. A loader bug that writes the wrong value leaves the
+ledger, the landing zone and the curated tables in perfect agreement, so `verify` says
+`VERIFIED` and `reconcile` does not. `tests/test_reconcile.py` proves exactly that case.
+
+```
+$ python -m dip reconcile --db warehouse.db --source-dir data/raw
+source data/raw  pipeline sales
+entity     source  keys  landing  curated  quarantine  backlog
+---------  ------  ----  -------  -------  ----------  -------
+customers  121     120   121      116      4           0
+orders     301     300   301      294      6           0
+
+[PASS] source_keys_accounted_customers    customers: 120 source keys: 120 loaded or quarantined, 0 unaccounted
+[PASS] no_phantom_keys_orders             orders: 0 curated keys are absent from the feed
+[PASS] ledger_matches_landing_orders      orders: ledger row_count 301 vs landing rows 301
+[PASS] checkpoint_covers_landed_orders    orders: 0 keys sit at or below the checkpoint without a landing record
+[PASS] projection_matches_warehouse_orders orders: 300 landed keys re-derived from their payloads, 0 disagree with the warehouse
+[PASS] pipeline_idle                      pipeline 'sales' holds no lease
+...
+RECONCILED
+```
+
+`source` counts rows and `keys` counts distinct natural keys, which is why the customers
+line reads 121 and 120: the feed repeats one customer and the loader collapses it.
+
+## Backup, restore and restart
+
+`dip backup` takes a consistent online snapshot with SQLite's backup API and writes a
+`manifest.json` next to it: SHA-256, size, row counts, checkpoint positions, ledger
+totals, fence values and the outcome of the same checks `dip verify` runs.
+
+`dip restore` refuses anything that does not match its manifest, refuses to replace a
+database whose pipeline lease is live, checkpoints the target's own WAL into its main
+file, removes the previous database's `-wal`/`-shm` sidecars and then renames the new
+file into place - one atomic switch - before verifying the result.
+
+```
+$ python -m dip backup --db warehouse.db --out backups/after-v1
+snapshot backups/after-v1  pipeline sales
+  sha256  3b4a13bce2fba9d866fe07ccb723581871a0d3c540901452b418dba2fd156635
+  size    376832 bytes
+  schema  version 2
+  counts  {'customers': 116, 'orders': 294, 'etl_batch': 10, ...}
+  verify  VERIFIED
+
+$ python -m dip restore --db restored.db --from backups/after-v1
+restored restored.db from backups/after-v1
+  replaced existing database: False
+  stale sidecars removed:     none
+  counts                      {'customers': 116, 'orders': 294, ...}
+  [PASS] integrity_check            PRAGMA integrity_check = ok
+  [PASS] counts_match_manifest      {'customers': 116, ...} vs manifest {...}
+  [PASS] checkpoints_match_manifest 2 checkpoint rows match the manifest
+  [PASS] warehouse_verified         VERIFIED
+  [PASS] lease_released             0 lease row(s) expired so the next run can take over
+
+RESTORED
+```
+
+The next run on a restored database resumes from the checkpoint inside the snapshot. A
+lease row captured by the snapshot is expired rather than deleted, so the fence counter
+keeps increasing and a writer fenced out before the restore stays fenced out after it.
+
+## Release readiness
+
+```bash
+dip selftest                    # installation and end-to-end behaviour, ~1 second
+python examples/release_demo.py # SIGKILL, recovery, snapshot, restore, resume
+python examples/crash_recovery.py
+```
+
+`dip selftest` runs twelve checks against the code that is actually installed: the feed
+is deterministic, the first run loads and quarantines, a repeat run writes nothing, the
+warehouse verifies, the source reconciles, the snapshot is verifiable, the restore
+reproduces the warehouse, and a run on the restored copy writes nothing new.
+
+`examples/release_demo.py` writes `evidence.json` with the numbers it observed and exits
+non-zero if any assertion fails. See [docs/release.md](docs/release.md) for the full
+release runbook.
+
 ## Synthetic data
 
 `src/dip/synth.py` is seeded and clock-free: the same seed produces byte-identical
@@ -195,10 +313,13 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-163 tests, no network, no sleeps, no mocks. The recovery suite starts a real child
-process and kills it with `SIGKILL`. The verification suite corrupts the warehouse in
-nine different ways and asserts that the matching check fails, so `dip verify` is not
-a checker that always says yes.
+219 tests, no network, no sleeps, no mocks. The recovery suite starts a real
+child process and kills it with `SIGKILL`. The verification suite corrupts the warehouse
+in nine different ways and asserts that the matching check fails, so `dip verify` is not
+a checker that always says yes. The reconciliation suite tampers with a curated value and
+asserts that `verify` still passes while `reconcile` fails. The backup suite attacks the
+artifact - a flipped byte, a missing manifest, an uncommitted write, a live lease, a stale
+WAL sidecar, a future schema version - and asserts the refusal each time.
 
 ## Project layout
 
@@ -213,13 +334,17 @@ src/dip/
   checkpoint.py   high-water mark read/advance/reset
   runlog.py       run lifecycle, fenced lease, orphan detection
   pipeline.py     orchestration and the batch transaction
-  verify.py       independent integrity and reconciliation checks
+  verify.py       internal integrity checks
+  reconcile.py    source-to-warehouse reconciliation, projection diffing
+  backup.py       verified snapshot, guarded restore
+  selftest.py     installation self-check (`dip selftest`)
+  chaos.py        SIGKILL failure injection (`python -m dip.chaos`)
   synth.py        deterministic synthetic feeds
   cli.py          command line interface
-examples/         three runnable programs
-scripts/          crash_worker.py - the chaos tool used by the recovery demo
-docs/             architecture, patterns, operations runbook
-tests/            178 deterministic tests
+examples/         quickstart, incremental_and_repair, crash_recovery, release_demo
+scripts/          crash_worker.py - thin wrapper around `python -m dip.chaos`
+docs/             architecture, patterns, operations runbook, release runbook
+tests/            219 deterministic tests
 ```
 
 ## Design notes and limits
@@ -241,12 +366,25 @@ tests/            178 deterministic tests
   keeps that from becoming repeated work.
 * **No SCD-2 history.** The curated tables hold the current version plus a
   `row_version` change counter. Full history would be a separate append-only table.
+* **Reconciliation reads the whole feed.** It is a completion check, not a monitoring
+  probe: it re-reads every source row and diffs the landed projection, so it costs what a
+  full scan costs and should run against a quiet pipeline. A live lease is reported, so a
+  partial view cannot be mistaken for a finished load.
+* **Reconciliation shares the rules, not the writer.** It calls the same transform and
+  validation functions as the pipeline - that is the definition it reconciles against -
+  but none of the loader. A loader bug therefore cannot hide itself in the checker.
+* **A restore is offline.** It refuses to replace a database with a live lease, because
+  the running process holds the old file open and its work would be dropped. The snapshot's
+  own lease row is expired, never deleted, so the fence keeps increasing.
+* **The snapshot is one file.** It is checkpointed out of WAL (journal mode `DELETE`), so
+  the artifact does not depend on a `-wal` companion surviving the journey.
 
 ## Documentation
 
 * [docs/architecture.md](docs/architecture.md) - schema, transaction boundaries, data flow
 * [docs/patterns.md](docs/patterns.md) - each pattern, the problem it solves, where it lives
 * [docs/operations.md](docs/operations.md) - runbook for interrupted runs, poison records, backfills
+* [docs/release.md](docs/release.md) - installation, reconciliation gate, backup and restore, release checklist
 
 ## License
 

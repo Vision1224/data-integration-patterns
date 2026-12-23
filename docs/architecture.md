@@ -122,6 +122,48 @@ happened:
 Two informational checks (`quarantine_backlog`, `runs_not_stuck`) report state without
 failing the run.
 
+## Verification model
+
+Two checks answer two different questions, and the release needs both.
+
+`dip verify` (`verify.py`) asks whether the warehouse is consistent with *itself*. It does
+not trust the loader: it re-reads the ledger, the landing zone and the curated tables and
+reconciles them.
+
+| Check family | Question |
+| --- | --- |
+| `landing_accounted_*` | does the ledger's `row_count` equal the landing rows? |
+| `ledger_balanced_*` | does every batch satisfy `row_count = loaded + quarantined + skipped`? |
+| `batch_checksums_*` | does the ledger checksum still match the landing payloads? |
+| `every_source_key_resolved_*` | is every source key in a curated table or the quarantine? |
+| `no_phantom_rows_*` | is every curated row backed by a landing record? |
+| `checkpoint_current_*` | is the watermark at or ahead of the last committed batch? |
+| `orders_reference_customers` | is every order's customer present? |
+| `quarantine_linked_to_batch` | does every quarantine row point at a real batch? |
+| `sqlite_integrity`, `schema_version` | is the file itself sound? |
+
+Two informational checks (`quarantine_backlog`, `runs_not_stuck`) report state without
+failing the run.
+
+`dip reconcile` (`reconcile.py`) asks whether the warehouse agrees with the *source*. It
+re-reads the CSV feed, groups the landing zone by natural key, re-applies the publishable
+rules (`transform`, `validate`) to the newest landed payload of each key, and diffs the
+result with the curated row - column by column, not just by count.
+
+| Check family | Question |
+| --- | --- |
+| `source_keys_accounted_*` | can every source key be found in a curated table or the quarantine? |
+| `no_phantom_keys_*`, `landed_keys_within_feed_*` | does the warehouse hold keys the feed no longer has? |
+| `ledger_matches_landing_*`, `ledger_balanced_*` | do the ledger and the landing zone still agree? |
+| `checkpoint_within_feed_*` | is the watermark inside the feed's position range? |
+| `checkpoint_covers_landed_*` | is the watermark past a key that never landed? |
+| `projection_matches_warehouse_*` | does each landed payload re-derive to the stored row? |
+| `backlog_*` (informational) | how much of the feed is still ahead of the checkpoint? |
+
+The split matters. A loader that writes the wrong value leaves the ledger, the landing
+zone and the curated tables in perfect agreement, so `verify` passes and `reconcile`
+fails. The tests for both suites assert that case.
+
 ## Modules and dependencies
 
 ```
@@ -131,8 +173,15 @@ cli ─► pipeline ─► extract, transform, validate, load, quarantine, check
 
 repair ─► quarantine, validate, load, pipeline (statement constants only)
 verify ─► independent SQL, no imports from the write path except batch_checksum
+reconcile ─► extract (reader), transform, validate, verify.Check
+backup ─► schema, db, verify
+selftest ─► pipeline, verify, reconcile, backup, synth
+chaos ─► pipeline (hooks only)
 synth  ─► entities, timeutil
 ```
 
 `verify` deliberately does not reuse loader logic beyond the checksum function: a bug in
-the write path must be visible to the checker.
+the write path must be visible to the checker. `reconcile` reuses the *rules* - they are
+the definition it reconciles against - but never the loader. `backup` and `reconcile`
+open the database read-only in effect: neither takes the lease, writes a row or advances a
+checkpoint, which is what lets them run beside a live pipeline.
