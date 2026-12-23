@@ -1,12 +1,12 @@
 name: ci
 
-# EES #3: reviewed refs only (pull request into main, and main itself), read-only
-# token, bounded runtime, immutable action pins.
+# EES #3: reviewed refs only (pull requests, and main itself), read-only token,
+# bounded runtime, immutable action pins. Pull requests into any branch are checked so
+# a stacked PR is verified against its own base.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
