@@ -18,8 +18,10 @@ def cwd(tmp_path, monkeypatch):
 
 
 def test_init_creates_the_schema(cwd, capsys) -> None:
+    from dip.schema import SCHEMA_VERSION
+
     assert main(["init", "--db", "wh.db"]) == 0
-    assert "schema version 1" in capsys.readouterr().out
+    assert f"schema version {SCHEMA_VERSION}" in capsys.readouterr().out
     with sqlite3.connect("wh.db") as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"customers", "orders", "etl_batch", "etl_quarantine", "etl_checkpoint"} <= tables

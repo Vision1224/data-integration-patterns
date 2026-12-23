@@ -157,6 +157,9 @@ def cmd_run(args) -> int:
     except runlog.PipelineBusy as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except runlog.LeaseLost as exc:
+        print(f"error: {exc}; nothing further was written", file=sys.stderr)
+        return 2
 
     if args.json:
         print(json.dumps(result.as_dict(), indent=2))

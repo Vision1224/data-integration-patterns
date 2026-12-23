@@ -35,19 +35,19 @@ def replay(
         for spec in SPECS:
             if entity is not None and spec.name != entity:
                 continue
-            summary[spec.name] = _replay_entity(conn, pipeline, spec, handle.run_id)
+            summary[spec.name] = _replay_entity(conn, pipeline, spec, handle)
     except BaseException as exc:  # noqa: BLE001
         with db.transaction(conn):
-            runlog.finish_run(conn, handle.run_id, pipeline, "failed", error=repr(exc))
+            runlog.finish_run(conn, handle, "failed", error=repr(exc))
         raise
 
     with db.transaction(conn):
-        runlog.finish_run(conn, handle.run_id, pipeline, "succeeded")
+        runlog.finish_run(conn, handle, "succeeded")
     return summary
 
 
 def _replay_entity(
-    conn: sqlite3.Connection, pipeline: str, spec, run_id: str
+    conn: sqlite3.Connection, pipeline: str, spec, handle: runlog.RunHandle
 ) -> dict[str, int]:
     entries = quarantine.open_entries(conn, pipeline, spec.name)
     result = {"candidates": len(entries), "replayed": 0, "still_rejected": 0}
@@ -83,12 +83,14 @@ def _replay_entity(
 
     keys = [str(staged.record["_key"]) for _, staged in promotable]
     checksum = batch_checksum((staged.raw.source_row, staged.raw.content_hash) for _, staged in promotable)
+    run_id = handle.run_id
     batch_id = "r-" + hashlib.sha256(
         f"{run_id}|{spec.name}|{keys[0]}|{keys[-1]}|{len(keys)}|{checksum}".encode("utf-8")
     ).hexdigest()[:24]
     stats = LoadStats()
 
     with db.transaction(conn):
+        runlog.assert_lease(conn, handle)
         conn.execute(
             LEDGER_INSERT,
             (

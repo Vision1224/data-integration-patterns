@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
 -- ---------------------------------------------------------------- control plane
@@ -49,7 +49,10 @@ CREATE TABLE IF NOT EXISTS etl_lock (
     pipeline         TEXT PRIMARY KEY,
     run_id           TEXT NOT NULL,
     acquired_at      TEXT NOT NULL,
-    lease_expires_at TEXT NOT NULL
+    lease_expires_at TEXT NOT NULL,
+    -- Fencing token: incremented on every takeover. A writer holding an older fence
+    -- can no longer renew, write or finalise anything.
+    fence            INTEGER NOT NULL DEFAULT 0
 );
 
 -- High-water mark per (pipeline, entity). Advanced inside the batch transaction.
@@ -165,12 +168,31 @@ CREATE INDEX IF NOT EXISTS ix_orders_customer ON orders (customer_id);
 
 
 def init_db(conn: sqlite3.Connection) -> None:
-    """Create the schema if absent. Idempotent and safe to call on every run."""
+    """Create or upgrade the schema. Idempotent and safe to call on every run."""
     conn.executescript(DDL)
+    _upgrade(conn)
     from .timeutil import utcnow_iso
 
-    if conn.execute("SELECT 1 FROM etl_schema").fetchone() is None:
+    row = conn.execute("SELECT MAX(version) FROM etl_schema").fetchone()
+    if row is None or row[0] is None:
         conn.execute(
             "INSERT INTO etl_schema (version, applied_at) VALUES (?, ?)",
             (SCHEMA_VERSION, utcnow_iso()),
         )
+    elif row[0] < SCHEMA_VERSION:
+        conn.execute(
+            "INSERT INTO etl_schema (version, applied_at) VALUES (?, ?)",
+            (SCHEMA_VERSION, utcnow_iso()),
+        )
+
+
+def _upgrade(conn: sqlite3.Connection) -> None:
+    """Bring an existing database up to ``SCHEMA_VERSION``.
+
+    ``CREATE TABLE IF NOT EXISTS`` cannot add a column to a table that already exists,
+    so additive changes need an explicit step. Each step is guarded, which keeps the
+    function safe to call concurrently and on a fresh database.
+    """
+    lock_columns = {row[1] for row in conn.execute("PRAGMA table_info(etl_lock)")}
+    if "fence" not in lock_columns:
+        conn.execute("ALTER TABLE etl_lock ADD COLUMN fence INTEGER NOT NULL DEFAULT 0")

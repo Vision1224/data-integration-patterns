@@ -211,7 +211,7 @@ src/dip/
   quarantine.py   rejected-record store, dedupe, known-bad cache
   repair.py       replay and discard of quarantined records
   checkpoint.py   high-water mark read/advance/reset
-  runlog.py       run lifecycle, lease, orphan detection
+  runlog.py       run lifecycle, fenced lease, orphan detection
   pipeline.py     orchestration and the batch transaction
   verify.py       independent integrity and reconciliation checks
   synth.py        deterministic synthetic feeds
@@ -219,7 +219,7 @@ src/dip/
 examples/         three runnable programs
 scripts/          crash_worker.py - the chaos tool used by the recovery demo
 docs/             architecture, patterns, operations runbook
-tests/            163 deterministic tests
+tests/            173 deterministic tests
 ```
 
 ## Design notes and limits
@@ -229,8 +229,11 @@ tests/            163 deterministic tests
 * **File feeds are scanned whole.** Extraction filters a full CSV read rather than
   seeking, which is correct for file drops and wrong for huge tables. A database source
   would push the same keyset predicate into SQL.
-* **Single writer.** One lease per pipeline, enforced by `etl_lock`, with an expiry so a
-  killed process cannot wedge the queue. Concurrent readers are fine (WAL mode).
+* **Fenced single writer.** One lease per pipeline, enforced by `etl_lock`, with an
+  expiry and a fencing token: a run whose lease expired mid-flight stops before its next
+  batch instead of writing behind the new owner. A killed process cannot wedge the
+  pipeline either, because the expiry lets the next run take over. Concurrent readers are
+  fine (WAL mode).
 * **`synchronous=FULL`.** Commits are durable before returning, which costs throughput
   and buys the crash guarantees this repository claims.
 * **Poison records are re-examined once.** A row whose watermark cannot be parsed has no

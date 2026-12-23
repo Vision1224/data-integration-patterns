@@ -57,5 +57,8 @@ docs/          architecture, patterns, operations
   `db.connect`. Tests that deliberately corrupt data disable it first.
 * `etl_run` counters are incremented per batch, so an aborted run still reports the work
   it committed.
+* Every write transaction must start with `runlog.assert_lease(conn, handle)`. It renews
+  the lease and proves ownership with the fencing token in one statement; skipping it
+  reintroduces the stale-writer bug (see `tests/test_lease.py`).
 * The lease defaults to 300s. `scripts/crash_worker.py` uses 0s to model a restart after
   the TTL, which is why recovery tests do not sleep.

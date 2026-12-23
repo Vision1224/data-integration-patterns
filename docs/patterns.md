@@ -126,12 +126,20 @@ their counter. Replay never moves a checkpoint - it is not a stream advance.
 **Problem.** Two pipeline processes writing the same warehouse corrupt the checkpoint;
 a killed process must not block the pipeline forever.
 
-**Pattern.** `etl_lock` holds `(pipeline, run_id, lease_expires_at)`. A live lease makes
-the second process fail fast; an expired lease is taken over and the previous run is
-closed as `aborted`.
+**Pattern.** `etl_lock` holds `(pipeline, run_id, lease_expires_at, fence)`. A live lease
+makes the second process fail fast; an expired lease is taken over, the previous run is
+closed as `aborted`, and `fence` is incremented.
+
+The fence is what makes the takeover safe. Every write transaction begins with a
+conditional renewal (`WHERE run_id = ? AND fence = ?`), so a writer whose lease expired
+mid-run discovers the takeover on its next batch and stops instead of writing behind the
+new owner. Without it, a slow run overwrites the new checkpoint and deletes the new
+owner's lock when it finally exits.
 
 `src/dip/runlog.py`. Tests: `test_a_leased_pipeline_refuses_a_concurrent_run`,
-`test_an_orphaned_run_is_closed_when_the_next_run_starts`.
+`test_an_orphaned_run_is_closed_when_the_next_run_starts`,
+`test_a_superseded_run_stops_before_its_next_batch`,
+`test_a_stale_writer_cannot_finalise_or_steal_the_lock`.
 
 ## 11. Counters that survive a kill
 

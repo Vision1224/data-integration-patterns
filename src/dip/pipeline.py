@@ -139,11 +139,11 @@ class Pipeline:
                 self._run_entity(spec, handle, result)
         except BaseException as exc:  # noqa: BLE001 - recorded, then re-raised
             with db.transaction(self.conn):
-                runlog.finish_run(self.conn, handle.run_id, cfg.pipeline, "failed", error=repr(exc))
+                runlog.finish_run(self.conn, handle, "failed", error=repr(exc))
             raise
 
         with db.transaction(self.conn):
-            runlog.finish_run(self.conn, handle.run_id, cfg.pipeline, "succeeded")
+            runlog.finish_run(self.conn, handle, "succeeded")
         result.status = "succeeded"
         return result
 
@@ -172,7 +172,7 @@ class Pipeline:
                 break
             if self.hooks.on_batch_start:
                 self.hooks.on_batch_start(spec.name, seq, len(rows))
-            entity_stats += self._process_batch(spec, rows, seq, handle.run_id, ctx)
+            entity_stats += self._process_batch(spec, rows, seq, handle, ctx)
             if self.hooks.on_batch_commit:
                 self.hooks.on_batch_commit(spec.name, seq, len(rows))
             seq += 1
@@ -189,7 +189,7 @@ class Pipeline:
         spec: EntitySpec,
         rows: list[RawRow],
         seq: int,
-        run_id: str,
+        handle: runlog.RunHandle,
         ctx: validate.ValidationContext,
     ) -> LoadStats:
         cfg = self.config
@@ -203,6 +203,9 @@ class Pipeline:
         stats = LoadStats()
 
         with db.transaction(self.conn):
+            # Fence + bounded renewal. Holding the write lock means a takeover cannot
+            # slip in between this check and the writes below.
+            runlog.assert_lease(self.conn, handle, cfg.lease_seconds)
             applied = self.conn.execute(
                 "SELECT 1 FROM etl_batch WHERE batch_id = ?", (batch_id,)
             ).fetchone()
@@ -210,22 +213,24 @@ class Pipeline:
                 # Same rows, same order, same checksum: this batch already committed.
                 # Advance the watermark so the stream keeps moving, write nothing else.
                 stats.applied_already = len(rows)
-                checkpoint.advance(self.conn, cfg.pipeline, spec.name, watermark, run_id, 0)
-                runlog.record_batch_progress(self.conn, run_id, len(rows), 0, 0, len(rows))
+                checkpoint.advance(self.conn, cfg.pipeline, spec.name, watermark, handle.run_id, 0)
+                runlog.record_batch_progress(self.conn, handle, len(rows), 0, 0, len(rows))
                 return stats
 
             # The ledger row goes in first so the landing zone's foreign key holds from
             # the first insert; its counters are finalised at the end of this transaction.
             self._insert_ledger(
-                batch_id, spec, seq, run_id, first_key, last_key, watermark, len(rows),
+                batch_id, spec, seq, handle.run_id, first_key, last_key, watermark, len(rows),
                 stats, checksum, now,
             )
             self._land(rows, batch_id, spec, now)
             staged, rejected = self._stage(spec, rows, ctx, stats)
-            load.load_records(self.conn, spec.name, staged, run_id, batch_id, stats, now=now)
+            load.load_records(self.conn, spec.name, staged, handle.run_id, batch_id, stats, now=now)
 
             for raw, issues in rejected:
-                quarantine.record(self.conn, cfg.pipeline, raw, issues, batch_id, run_id, now=now)
+                quarantine.record(
+                    self.conn, cfg.pipeline, raw, issues, batch_id, handle.run_id, now=now
+                )
                 stats.quarantined += 1
 
             if self.hooks.on_batch_written:
@@ -234,10 +239,10 @@ class Pipeline:
                 LEDGER_FINALIZE, (stats.loaded, stats.quarantined, stats.skipped, batch_id)
             )
             checkpoint.advance(
-                self.conn, cfg.pipeline, spec.name, watermark, run_id, stats.loaded
+                self.conn, cfg.pipeline, spec.name, watermark, handle.run_id, stats.loaded
             )
             runlog.record_batch_progress(
-                self.conn, run_id, len(rows), stats.loaded, stats.quarantined, stats.skipped
+                self.conn, handle, len(rows), stats.loaded, stats.quarantined, stats.skipped
             )
         return stats
 

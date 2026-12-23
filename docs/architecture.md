@@ -70,6 +70,19 @@ proceed while a live lease exists (`PipelineBusy`, CLI exit code 2) and takes ov
 expired one. WAL mode allows readers during a write; `BEGIN IMMEDIATE` means two writers
 queue rather than deadlock.
 
+Expiry alone is not enough. A run can outlive its TTL - a slow batch, a paused VM - and
+keep writing after another process has taken over. The lease therefore carries a
+**fencing token** (`etl_lock.fence`) that increments on every takeover:
+
+* every write transaction starts with `runlog.assert_lease`, one statement that renews
+  the expiry *and* proves ownership (`WHERE run_id = ? AND fence = ?`);
+* a superseded writer's statement matches zero rows, so it raises `LeaseLost` and stops
+  before touching data, counters or the checkpoint;
+* `finish_run` refuses to finalise a superseded run, so the `aborted` verdict written by
+  the new owner is not overwritten by the old process's `failed`.
+
+Renewal is bounded: once per batch, inside the batch transaction, not per row.
+
 ## Run lifecycle
 
 ```

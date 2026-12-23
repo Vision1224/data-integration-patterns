@@ -10,6 +10,11 @@ python -m dip verify --db warehouse.db || alert "warehouse verification failed"
 `run` exits `0` on success, `1` on an unhandled error, `2` when another run holds the
 lease. Treat `2` as "try again later", not as a failure.
 
+Exit `2` also covers a run that was superseded while it was working: the message reads
+`no longer owns pipeline ...; nothing further was written`. That run is already closed as
+`aborted` by the process that took over, and everything it committed before the takeover
+is intact. Just re-run.
+
 ## An interrupted run
 
 Symptom: the process was killed, or the host rebooted, and `dip status` shows a run
