@@ -16,19 +16,30 @@ step so the recovery can be read off the output:
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+SRC = ROOT / "src"
+if SRC.is_dir() and str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))  # source checkout; an installed package needs nothing
 
 from dip import db, synth, verify  # noqa: E402
 from dip.pipeline import Pipeline, PipelineConfig  # noqa: E402
 
 WORKDIR = ROOT / ".demo" / "recovery"
-CRASH_WORKER = ROOT / "scripts" / "crash_worker.py"
+
+
+def child_env() -> dict[str, str]:
+    """The source tree on ``PYTHONPATH`` when running from a checkout."""
+    env = os.environ.copy()
+    if SRC.is_dir():
+        existing = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{SRC}{os.pathsep}{existing}" if existing else str(SRC)
+    return env
 
 
 def state(db_path: Path) -> dict[str, int]:
@@ -73,7 +84,7 @@ def run_pipeline(db_path: Path, source_dir: Path) -> None:
 def crash(db_path: Path, source_dir: Path, point: str) -> int:
     completed = subprocess.run(
         [
-            sys.executable, str(CRASH_WORKER),
+            sys.executable, "-m", "dip.chaos",
             "--db", str(db_path),
             "--source-dir", str(source_dir),
             "--entity", "orders",
@@ -84,6 +95,7 @@ def crash(db_path: Path, source_dir: Path, point: str) -> int:
         capture_output=True,
         text=True,
         timeout=120,
+        env=child_env(),
     )
     return completed.returncode
 
