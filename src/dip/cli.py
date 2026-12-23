@@ -4,6 +4,10 @@
     dip run      --source-dir data/raw
     dip status
     dip verify
+    dip reconcile --source-dir data/raw
+    dip backup --out backups/pre-v2
+    dip restore --from backups/pre-v2 --db warehouse.db
+    dip selftest
     dip quarantine list --entity orders
     dip quarantine replay --entity orders
 """
@@ -16,7 +20,21 @@ import os
 import sqlite3
 import sys
 
-from . import __version__, checkpoint, db, load, quarantine, repair, runlog, schema, synth, verify
+from . import (
+    __version__,
+    backup,
+    checkpoint,
+    db,
+    load,
+    quarantine,
+    reconcile,
+    repair,
+    runlog,
+    schema,
+    selftest,
+    synth,
+    verify,
+)
 from .entities import SPECS
 from .pipeline import Pipeline, PipelineConfig
 
@@ -67,6 +85,38 @@ def build_parser() -> argparse.ArgumentParser:
     verify_cmd.add_argument("--json", action="store_true")
     verify_cmd.set_defaults(func=cmd_verify)
 
+    reconcile_cmd = sub.add_parser(
+        "reconcile", parents=[common], help="reconcile the source feed with the warehouse"
+    )
+    reconcile_cmd.add_argument("--source-dir", default="data/raw")
+    reconcile_cmd.add_argument("--json", action="store_true")
+    reconcile_cmd.set_defaults(func=cmd_reconcile)
+
+    backup_cmd = sub.add_parser(
+        "backup", parents=[common], help="write a verified snapshot of the warehouse"
+    )
+    backup_cmd.add_argument("--out", required=True, help="directory that receives the snapshot")
+    backup_cmd.add_argument("--label", default=None, help="note recorded in the manifest")
+    backup_cmd.add_argument("--json", action="store_true")
+    backup_cmd.set_defaults(func=cmd_backup)
+
+    restore_cmd = sub.add_parser(
+        "restore", parents=[common], help="replace the warehouse with a verified snapshot"
+    )
+    restore_cmd.add_argument("--from", dest="backup_dir", required=True, metavar="DIR")
+    restore_cmd.add_argument(
+        "--force", action="store_true", help="replace a database whose pipeline lease is live"
+    )
+    restore_cmd.add_argument("--json", action="store_true")
+    restore_cmd.set_defaults(func=cmd_restore)
+
+    selftest_cmd = sub.add_parser(
+        "selftest", help="verify this installation end to end in a throwaway directory"
+    )
+    selftest_cmd.add_argument("--workdir", default=None, help="keep the artifacts here")
+    selftest_cmd.add_argument("--json", action="store_true")
+    selftest_cmd.set_defaults(func=cmd_selftest)
+
     quarantine_cmd = sub.add_parser("quarantine", help="inspect and repair rejected records")
     quarantine_sub = quarantine_cmd.add_subparsers(dest="action", required=True)
 
@@ -97,6 +147,13 @@ def build_parser() -> argparse.ArgumentParser:
     reset.set_defaults(func=cmd_reset)
 
     return parser
+
+
+def _require_database(path: str) -> bool:
+    if os.path.exists(path):
+        return True
+    print(f"error: database not found: {path}", file=sys.stderr)
+    return False
 
 
 def _connect(args) -> sqlite3.Connection:
@@ -296,6 +353,107 @@ def cmd_verify(args) -> int:
         print()
         print("VERIFIED" if result["ok"] else f"FAILED: {', '.join(result['failures'])}")
     conn.close()
+    return 0 if result["ok"] else 1
+
+
+def cmd_reconcile(args) -> int:
+    if not _require_database(args.db):
+        return 1
+    conn = db.connect(args.db)
+    try:
+        result = reconcile.reconcile(conn, args.source_dir, args.pipeline)
+    finally:
+        conn.close()
+
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+
+    print(f"source {args.source_dir}  pipeline {args.pipeline}")
+    _print_table(
+        ["entity", "source", "keys", "landing", "curated", "quarantine", "backlog"],
+        [
+            [
+                entity,
+                facts["source_rows"],
+                facts["source_keys"],
+                facts["landing_rows"],
+                facts["curated_rows"],
+                facts["quarantined_keys"],
+                facts["backlog_rows"],
+            ]
+            for entity, facts in result["entities"].items()
+        ],
+    )
+    print()
+    for check in result["checks"]:
+        mark = "PASS" if check["ok"] else "FAIL"
+        print(f"[{mark}] {check['name']:<34} {check['detail']}")
+    print()
+    print(
+        "RECONCILED"
+        if result["ok"]
+        else f"MISMATCH: {', '.join(result['failures'])}"
+    )
+    return 0 if result["ok"] else 1
+
+
+def cmd_backup(args) -> int:
+    if not _require_database(args.db):
+        return 1
+    try:
+        manifest = backup.create(args.db, args.out, label=args.label)
+    except backup.BackupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(manifest, indent=2))
+        return 0
+
+    print(f"snapshot {args.out}  ({manifest['label'] or 'unlabelled'})")
+    print(f"  sha256  {manifest['database']['sha256']}")
+    print(f"  size    {manifest['database']['size']} bytes")
+    print(f"  schema  version {manifest['schema_version']}")
+    print(f"  counts  {manifest['counts']}")
+    print(
+        f"  verify  {'VERIFIED' if manifest['verify_ok'] else 'FAILED: ' + ', '.join(manifest['verify_failures'])}"
+    )
+    return 0 if manifest["verify_ok"] else 1
+
+
+def cmd_restore(args) -> int:
+    try:
+        result = backup.restore(args.backup_dir, args.db, force=args.force)
+    except backup.RestoreBlocked as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except backup.BackupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+
+    print(f"restored {args.db} from {args.backup_dir}")
+    print(f"  replaced existing database: {result['replaced_existing']}")
+    print(f"  stale sidecars removed:     {result['removed_sidecars'] or 'none'}")
+    print(f"  counts                      {result['counts']}")
+    for check in result["checks"]:
+        mark = "PASS" if check["ok"] else "FAIL"
+        print(f"  [{mark}] {check['name']:<26} {check['detail']}")
+    print()
+    print("RESTORED" if result["ok"] else f"FAILED: {', '.join(result['failures'])}")
+    return 0 if result["ok"] else 1
+
+
+def cmd_selftest(args) -> int:
+    result = selftest.run(workdir=args.workdir)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(selftest.report_text(result))
     return 0 if result["ok"] else 1
 
 

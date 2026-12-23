@@ -144,10 +144,12 @@ def test_verify_exits_non_zero_on_a_broken_warehouse(cwd, capsys) -> None:
 
 
 def test_version_and_unknown_commands(cwd, capsys) -> None:
+    from dip import __version__
+
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
     assert exit_info.value.code == 0
-    assert "dip 1.0.0" in capsys.readouterr().out
+    assert f"dip {__version__}" in capsys.readouterr().out
 
     with pytest.raises(SystemExit) as exit_info:
         main(["not-a-command"])
