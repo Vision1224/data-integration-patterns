@@ -55,10 +55,10 @@ def test_tabs_and_newlines_around_keys_and_values_are_trimmed() -> None:
 
 
 def test_unicode_keys_and_values() -> None:
-    assert parse_connection_string("╨í╨╡╤Ç╨▓╨╡╤Ç=╨▒╨░╨╖╨░;Usu├írio=Jos├⌐;City=M├╝nchen") == {
-        "╤ü╨╡╤Ç╨▓╨╡╤Ç": "╨▒╨░╨╖╨░",
-        "usu├írio": "Jos├⌐",
-        "city": "M├╝nchen",
+    assert parse_connection_string("Сервер=база;Usuário=José;City=München") == {
+        "сервер": "база",
+        "usuário": "José",
+        "city": "München",
     }
 
 
