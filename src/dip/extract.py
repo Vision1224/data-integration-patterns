@@ -64,9 +64,12 @@ def _embedded_line_breaks(payload: dict) -> int:
     ``csv`` reports the line on which a record *ends*. A quoted field may contain
     newlines, so the line where the record *starts* is the end line minus those breaks.
     Blank lines between records are skipped by the reader and are not part of the
-    record, which is why they must not be counted here either.
+    record, which is why they must not be counted here either. The reader treats a lone
+    carriage return as a line break too, so ``\\r\\n`` counts once and a bare ``\\r``
+    counts once.
     """
-    return sum(str(value).count("\n") for value in payload.values() if value is not None)
+    text = "".join(str(value) for value in payload.values() if value is not None)
+    return text.count("\n") + text.count("\r") - text.count("\r\n")
 
 
 def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:

@@ -332,6 +332,8 @@ def test_source_row_is_the_physical_line_where_a_record_starts(tmp_path) -> None
         customer_row("C1", "2026-01-05T09:00:00Z"),
         customer_row("C2", "2026-01-05T09:00:01Z", full_name="Bob\nMultiline"),
         customer_row("C3", "2026-01-05T09:00:02Z"),
+        customer_row("C4", "2026-01-05T09:00:03Z", full_name="Dee\rMultiline"),
+        customer_row("C5", "2026-01-05T09:00:04Z"),
     ]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(CUSTOMERS.columns))
@@ -341,10 +343,14 @@ def test_source_row_is_the_physical_line_where_a_record_starts(tmp_path) -> None
 
     parsed = read_source(path, CUSTOMERS)
 
+    # C2 spans lines 3-4 and C4 spans 5-6: the reader counts a bare carriage return
+    # inside a quoted field as a line break too.
     assert [(row.payload["customer_id"], row.source_row) for row in parsed] == [
         ("C1", 2),
         ("C2", 3),
         ("C3", 5),
+        ("C4", 6),
+        ("C5", 8),
     ]
 
 
