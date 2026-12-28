@@ -120,6 +120,7 @@ def all_entries(
     pipeline: str | None = None,
     status: str | None = None,
     limit: int | None = 50,
+    entity: str | None = None,
 ) -> list[QuarantineEntry]:
     sql = "SELECT * FROM etl_quarantine WHERE 1 = 1"
     params: list[object] = []
@@ -129,6 +130,9 @@ def all_entries(
     if status:
         sql += " AND status = ?"
         params.append(status)
+    if entity:
+        sql += " AND entity = ?"
+        params.append(entity)
     sql += " ORDER BY quarantine_id DESC"
     if limit is not None:
         sql += " LIMIT ?"
