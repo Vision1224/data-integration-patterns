@@ -14,6 +14,7 @@ import csv
 import hashlib
 import json
 import sqlite3
+import unicodedata
 
 from . import db, load, quarantine, runlog, schema, validate
 from .entities import SPECS
@@ -140,7 +141,30 @@ def discard(conn: sqlite3.Connection, pipeline: str, quarantine_id: int, run_id:
 
 # Formula prefixes plus the escape marker itself. Escaping a leading apostrophe keeps
 # the export exactly reversible: "strip one leading apostrophe" is then unambiguous.
-DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "'")
+# Excel also accepts the fullwidth forms, so they are just as dangerous as the ASCII ones.
+FULLWIDTH_PREFIXES = ("＝", "＋", "－", "＠")
+DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "'") + FULLWIDTH_PREFIXES
+
+# Characters that render as nothing. Format characters cover zero-width spaces and
+# joiners, the BOM, bidi marks and invisible operators; combining marks and a few filler
+# glyphs are invisible at the start of a cell too. A formula hidden behind one of these
+# is still a formula to the spreadsheet, so the prefix check looks past them.
+_INVISIBLE_CATEGORIES = frozenset({"Cf", "Mn", "Me"})
+_INVISIBLE_FILLERS = frozenset("\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+
+
+def _is_invisible(char: str) -> bool:
+    return (
+        unicodedata.category(char) in _INVISIBLE_CATEGORIES
+        or char in _INVISIBLE_FILLERS
+    )
+
+
+def _first_visible(text: str) -> int:
+    for index, char in enumerate(text):
+        if not _is_invisible(char):
+            return index
+    return len(text)
 
 
 def neutralise_cell(value: object) -> str:
@@ -148,12 +172,17 @@ def neutralise_cell(value: object) -> str:
 
     Excel and LibreOffice evaluate a cell whose first character is ``=``, ``+``, ``-``
     or ``@`` (and some versions treat a leading tab or carriage return the same way).
-    The OWASP mitigation is to prefix such a cell with a single apostrophe, which the
-    spreadsheet shows as text. A leading apostrophe is escaped the same way so the
-    escape itself is reversible. Ordinary values are returned unchanged.
+    The same applies to their fullwidth forms, and to a formula hidden behind leading
+    zero-width or other invisible characters. The OWASP mitigation is to prefix such a
+    cell with a single apostrophe, which the spreadsheet shows as text. A leading
+    apostrophe is escaped the same way so the escape itself is reversible. Ordinary
+    values are returned unchanged.
     """
     text = "" if value is None else str(value)
-    return "'" + text if text.startswith(DANGEROUS_PREFIXES) else text
+    index = _first_visible(text)
+    if index < len(text) and text.startswith(DANGEROUS_PREFIXES, index):
+        return "'" + text
+    return text
 
 
 def _neutralise_payload(value):

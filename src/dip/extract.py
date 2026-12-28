@@ -58,18 +58,33 @@ class ExtractResult:
         return len(self.rows)
 
 
-def _embedded_line_breaks(payload: dict) -> int:
-    """Count the physical line breaks inside one parsed CSV record.
+_BLANK_LINES = frozenset({"\n", "\r\n", "\r", ""})
 
-    ``csv`` reports the line on which a record *ends*. A quoted field may contain
-    newlines, so the line where the record *starts* is the end line minus those breaks.
-    Blank lines between records are skipped by the reader and are not part of the
-    record, which is why they must not be counted here either. The reader treats a lone
-    carriage return as a line break too, so ``\\r\\n`` counts once and a bare ``\\r``
-    counts once.
+
+class _LineTracker:
+    """Iterate physical lines and remember where the current record started.
+
+    ``csv`` reports the line a record *ends* on, and counting newlines in the parsed
+    values is not reliable: an unterminated quoted field absorbs the file's final
+    newline, and ``DictReader`` hides extra fields in a list, so their newlines would be
+    missed. Watching the lines the reader actually pulls is exact in both cases, and it
+    also steps over blank lines the reader skips between records.
     """
-    text = "".join(str(value) for value in payload.values() if value is not None)
-    return text.count("\n") + text.count("\r") - text.count("\r\n")
+
+    def __init__(self, handle) -> None:
+        self._lines = iter(handle)
+        self.line_number = 0
+        self.start: int | None = None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> str:
+        line = next(self._lines)
+        self.line_number += 1
+        if self.start is None and line not in _BLANK_LINES:
+            self.start = self.line_number
+        return line
 
 
 def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
@@ -82,14 +97,17 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
     """
     rows: list[RawRow] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
+        tracker = _LineTracker(handle)
+        reader = csv.DictReader(tracker)
         if reader.fieldnames is None:
             return rows
         missing = [column for column in spec.required_columns if column not in reader.fieldnames]
         if missing:
             raise ValueError(f"{path.name}: missing required columns {missing}")
+        tracker.start = None
         for payload in reader:
-            start_line = reader.line_num - _embedded_line_breaks(payload)
+            start_line = tracker.start if tracker.start is not None else reader.line_num
+            tracker.start = None
             rows.append(
                 RawRow(
                     entity=spec.name,

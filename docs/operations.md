@@ -191,11 +191,13 @@ dip quarantine export --db warehouse.db --out quarantine.csv
 ```
 
 The export contains every matching row; it is not capped. A cell (and any string value
-inside `payload_json`) that begins with `=`, `+`, `-`, `@`, a tab or a carriage return is
-written with one leading apostrophe, the OWASP mitigation for CSV formula injection, so a
-spreadsheet cannot execute source data. Leading apostrophes are escaped the same way, so
-reading the file back is exact: strip one leading apostrophe from any cell or
-`payload_json` value that starts with one.
+inside `payload_json`) whose first visible character is `=`, `+`, `-`, `@`, a tab or a
+carriage return is written with one leading apostrophe, the OWASP mitigation for CSV
+formula injection, so a spreadsheet cannot execute source data. The check also covers the
+fullwidth forms (`＝`, `＋`, `－`, `＠`) and a formula hidden behind leading zero-width or
+other invisible characters. Leading apostrophes are escaped the same way, so reading the
+file back is exact: strip one leading apostrophe from any cell or `payload_json` value
+that starts with one.
 
 ## Monitoring queries
 

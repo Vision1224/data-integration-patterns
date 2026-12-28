@@ -137,15 +137,18 @@ def _normalised_checkpoints(rows: list[dict]) -> list[dict]:
     return normalised
 
 
-def _counts_match(restored: dict[str, int], expected: dict[str, int]) -> bool:
-    """Compare table counts, allowing ``etl_schema`` to grow by version rows.
+def _counts_match(
+    restored: dict[str, int], expected: dict[str, int], *, allow_schema_growth: bool = False
+) -> bool:
+    """Compare table counts, optionally forgiving the schema history table.
 
-    Opening an older artifact appends this release's version row, so its history table
-    legitimately has more rows than the manifest recorded. Every data and control table
-    must still match exactly; only the schema history may grow.
+    Opening an older artifact appends this release's version row, so a restore that has
+    already migrated legitimately has one more ``etl_schema`` row than the manifest.
+    Inspecting the untouched artifact is exact; only the post-migration comparison may
+    forgive that bookkeeping row. Every data and control table still has to match.
     """
     for table in COUNT_TABLES:
-        if table == "etl_schema":
+        if table == "etl_schema" and allow_schema_growth:
             if restored[table] < expected[table]:
                 return False
         elif restored[table] != expected[table]:
@@ -394,7 +397,7 @@ def restore(
         Check("integrity_check", integrity == "ok", f"PRAGMA integrity_check = {integrity}"),
         Check(
             "counts_match_manifest",
-            _counts_match(restored_counts, manifest["counts"]),
+            _counts_match(restored_counts, manifest["counts"], allow_schema_growth=True),
             f"{restored_counts} vs manifest {manifest['counts']}",
         ),
         Check(

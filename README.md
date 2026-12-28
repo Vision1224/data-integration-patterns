@@ -206,10 +206,12 @@ so a feed that keeps sending the same broken record occupies one row with a risi
 `attempts` counter. `dip quarantine replay` re-runs the same rules against the stored
 payload and promotes anything that now passes - typically because a missing parent
 arrived. `dip quarantine discard` retires a record permanently. `dip quarantine export`
-writes every matching row, and prefixes any cell (or `payload_json` value) that starts
-with `=`, `+`, `-`, `@`, a tab or a carriage return with one apostrophe, so opening the
-file in a spreadsheet cannot execute source data as a formula. To read the export back,
-strip one leading apostrophe from such a cell or value.
+writes every matching row, and prefixes any cell (or `payload_json` value) whose first
+visible character is `=`, `+`, `-`, `@`, a tab or a carriage return - including the
+fullwidth forms and a formula hidden behind leading zero-width characters - with one
+apostrophe, so opening the file in a spreadsheet cannot execute source data as a
+formula. To read the export back, strip one leading apostrophe from such a cell or
+value.
 
 ### Two kinds of verification
 
