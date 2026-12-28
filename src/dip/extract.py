@@ -29,6 +29,15 @@ class Watermark:
     ts: str = ""
     key: str = ""
 
+    def __post_init__(self) -> None:
+        # A checkpoint written before timestamps kept fractional seconds holds the legacy
+        # second-precision form. Normalise it on the way in so an upgraded reader compares
+        # it like any other position instead of hiding the rest of that second.
+        if self.ts:
+            normalised = parse_ts(self.ts)
+            if normalised is not None and normalised != self.ts:
+                object.__setattr__(self, "ts", normalised)
+
     @property
     def is_empty(self) -> bool:
         return self.ts == "" and self.key == ""
@@ -49,8 +58,25 @@ class ExtractResult:
         return len(self.rows)
 
 
+def _embedded_line_breaks(payload: dict) -> int:
+    """Count the physical line breaks inside one parsed CSV record.
+
+    ``csv`` reports the line on which a record *ends*. A quoted field may contain
+    newlines, so the line where the record *starts* is the end line minus those breaks.
+    Blank lines between records are skipped by the reader and are not part of the
+    record, which is why they must not be counted here either.
+    """
+    return sum(str(value).count("\n") for value in payload.values() if value is not None)
+
+
 def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
-    """Read a CSV feed into :class:`RawRow` objects with 1-based file line numbers."""
+    """Read a CSV feed into :class:`RawRow` objects with 1-based physical line numbers.
+
+    ``source_row`` is the line where the record starts, not its ordinal position. The
+    distinction matters as soon as a quoted field contains a newline: an ordinal counter
+    drifts one line per embedded break and every later record points at the wrong place
+    in the file.
+    """
     rows: list[RawRow] = []
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
@@ -59,12 +85,13 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
         missing = [column for column in spec.required_columns if column not in reader.fieldnames]
         if missing:
             raise ValueError(f"{path.name}: missing required columns {missing}")
-        for line_number, payload in enumerate(reader, start=2):
+        for payload in reader:
+            start_line = reader.line_num - _embedded_line_breaks(payload)
             rows.append(
                 RawRow(
                     entity=spec.name,
                     source_file=path.name,
-                    source_row=line_number,
+                    source_row=start_line,
                     payload={column: (payload.get(column) or "") for column in spec.columns},
                 )
             )

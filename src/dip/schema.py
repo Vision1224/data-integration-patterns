@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 2
+from .models import content_hash
+
+SCHEMA_VERSION = 3
 
 DDL = """
 -- ---------------------------------------------------------------- control plane
@@ -196,3 +198,103 @@ def _upgrade(conn: sqlite3.Connection) -> None:
     lock_columns = {row[1] for row in conn.execute("PRAGMA table_info(etl_lock)")}
     if "fence" not in lock_columns:
         conn.execute("ALTER TABLE etl_lock ADD COLUMN fence INTEGER NOT NULL DEFAULT 0")
+
+    current = conn.execute("SELECT MAX(version) FROM etl_schema").fetchone()[0]
+    if current is not None and current < 3:
+        _widen_timestamps(conn)
+
+
+# Version 3 keeps fractional seconds in every canonical timestamp. Values written by an
+# older release are the legacy 20-character ``YYYY-MM-DDTHH:MM:SSZ`` form; widening them
+# to ``.000000`` makes them comparable with new values by plain string order. The old
+# release had already discarded any fraction it saw, so zero is the only faithful value.
+_WIDEN_TIMESTAMPS = (
+    "UPDATE etl_schema SET applied_at = substr(applied_at, 1, 19) || '.000000Z' "
+    "WHERE applied_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_run SET started_at = substr(started_at, 1, 19) || '.000000Z' "
+    "WHERE started_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_run SET finished_at = substr(finished_at, 1, 19) || '.000000Z' "
+    "WHERE finished_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_run SET heartbeat_at = substr(heartbeat_at, 1, 19) || '.000000Z' "
+    "WHERE heartbeat_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_lock SET acquired_at = substr(acquired_at, 1, 19) || '.000000Z' "
+    "WHERE acquired_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_lock SET lease_expires_at = substr(lease_expires_at, 1, 19) || '.000000Z' "
+    "WHERE lease_expires_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_checkpoint SET watermark_ts = substr(watermark_ts, 1, 19) || '.000000Z' "
+    "WHERE watermark_ts LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_checkpoint SET updated_at = substr(updated_at, 1, 19) || '.000000Z' "
+    "WHERE updated_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_batch SET watermark_ts = substr(watermark_ts, 1, 19) || '.000000Z' "
+    "WHERE watermark_ts LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_batch SET committed_at = substr(committed_at, 1, 19) || '.000000Z' "
+    "WHERE committed_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_landing SET ingested_at = substr(ingested_at, 1, 19) || '.000000Z' "
+    "WHERE ingested_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_quarantine SET created_at = substr(created_at, 1, 19) || '.000000Z' "
+    "WHERE created_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_quarantine SET last_attempt_at = substr(last_attempt_at, 1, 19) || '.000000Z' "
+    "WHERE last_attempt_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE etl_quarantine SET resolved_at = substr(resolved_at, 1, 19) || '.000000Z' "
+    "WHERE resolved_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE customers SET source_created_at = substr(source_created_at, 1, 19) || '.000000Z' "
+    "WHERE source_created_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE customers SET source_updated_at = substr(source_updated_at, 1, 19) || '.000000Z' "
+    "WHERE source_updated_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE customers SET loaded_at = substr(loaded_at, 1, 19) || '.000000Z' "
+    "WHERE loaded_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE orders SET ordered_at = substr(ordered_at, 1, 19) || '.000000Z' "
+    "WHERE ordered_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE orders SET source_updated_at = substr(source_updated_at, 1, 19) || '.000000Z' "
+    "WHERE source_updated_at LIKE '____-__-__T__:__:__Z'",
+    "UPDATE orders SET loaded_at = substr(loaded_at, 1, 19) || '.000000Z' "
+    "WHERE loaded_at LIKE '____-__-__T__:__:__Z'",
+)
+
+CUSTOMER_HASH_SQL = (
+    "SELECT customer_id, email, full_name, country, segment, is_deleted, "
+    "source_created_at, source_updated_at FROM customers"
+)
+CUSTOMER_HASH_UPDATE = "UPDATE customers SET content_hash = ? WHERE customer_id = ?"
+
+ORDER_HASH_SQL = (
+    "SELECT order_id, customer_id, amount_minor, currency, status, ordered_at, "
+    "source_updated_at FROM orders"
+)
+ORDER_HASH_UPDATE = "UPDATE orders SET content_hash = ? WHERE order_id = ?"
+
+
+def _widen_timestamps(conn: sqlite3.Connection) -> None:
+    """Widen legacy timestamps, then rebuild the hashes computed from them.
+
+    A curated row's ``content_hash`` covers its canonical timestamps. Widening those
+    timestamps without recomputing the hash would make every existing row look changed
+    to the loader and mismatched to reconciliation, so the two go together.
+    """
+    for statement in _WIDEN_TIMESTAMPS:
+        conn.execute(statement)
+
+    for row in list(conn.execute(CUSTOMER_HASH_SQL)):
+        record = {
+            "customer_id": row["customer_id"],
+            "email": row["email"],
+            "full_name": row["full_name"],
+            "country": row["country"],
+            "segment": row["segment"],
+            "is_deleted": row["is_deleted"],
+            "source_created_at": row["source_created_at"],
+            "source_updated_at": row["source_updated_at"],
+        }
+        conn.execute(CUSTOMER_HASH_UPDATE, (content_hash(record), row["customer_id"]))
+
+    for row in list(conn.execute(ORDER_HASH_SQL)):
+        record = {
+            "order_id": row["order_id"],
+            "customer_id": row["customer_id"],
+            "amount_minor": row["amount_minor"],
+            "currency": row["currency"],
+            "status": row["status"],
+            "ordered_at": row["ordered_at"],
+            "source_updated_at": row["source_updated_at"],
+        }
+        conn.execute(ORDER_HASH_UPDATE, (content_hash(record), row["order_id"]))

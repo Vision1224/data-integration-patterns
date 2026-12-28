@@ -1,16 +1,22 @@
 """Timestamp handling: one canonical on-disk representation, many accepted inputs.
 
-Every timestamp that leaves this module is an ISO-8601 UTC string ending in ``Z``
-(``YYYY-MM-DDTHH:MM:SSZ``). A single canonical form is what makes the watermark
-comparison in :mod:`dip.extract` a plain string comparison, and what makes stored
-values comparable across sources that disagree about date formats.
+Every timestamp that leaves this module is an ISO-8601 UTC string ending in ``Z``,
+always with exactly six fractional digits (``YYYY-MM-DDTHH:MM:SS.ffffffZ``). A single
+fixed-width form is what makes the watermark comparison in :mod:`dip.extract` a plain
+string comparison, and what makes stored values comparable across sources that disagree
+about date formats.
+
+The fraction is always present, including ``.000000``, because a variable-width form
+would break that ordering: ``...00Z`` sorts after ``...00.200000Z`` (``Z`` > ``.``),
+so a second-precision watermark would hide every sub-second update in the same second.
+Dropping the fraction is what allowed a lost update in the first place.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-CANONICAL_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+CANONICAL_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 # Accepted non-ISO shapes. Tried in order; first match wins.
 _FALLBACK_FORMATS = (
@@ -53,22 +59,37 @@ def parse_ts(raw: object) -> str | None:
     text = str(raw).strip()
     if not text:
         return None
+    parsed = to_datetime(text)
+    return None if parsed is None else format_ts(parsed)
 
+
+def to_datetime(text: str) -> datetime | None:
+    """Parse any accepted timestamp shape into an aware UTC datetime.
+
+    Accepts the legacy second-precision canonical form (``...:SSZ``) as well as the
+    current fixed-width form, so values written before the precision upgrade stay
+    readable without a rewrite.
+    """
     candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
     try:
-        return format_ts(datetime.fromisoformat(candidate))
+        value = datetime.fromisoformat(candidate)
     except ValueError:
-        pass
-
-    for fmt in _FALLBACK_FORMATS:
-        try:
-            return format_ts(datetime.strptime(text, fmt))
-        except ValueError:
-            continue
-    return None
+        for fmt in _FALLBACK_FORMATS:
+            try:
+                value = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def shift_ts(canonical: str, seconds: int) -> str:
     """Shift a canonical timestamp by *seconds* (used for lookback windows)."""
-    base = datetime.strptime(canonical, CANONICAL_FORMAT).replace(tzinfo=timezone.utc)
-    return format_ts(base.fromtimestamp(base.timestamp() + seconds))
+    base = to_datetime(canonical)
+    if base is None:
+        raise ValueError(f"not a canonical timestamp: {canonical!r}")
+    return format_ts(base + timedelta(seconds=seconds))

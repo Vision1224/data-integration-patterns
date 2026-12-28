@@ -72,6 +72,18 @@ docs/          architecture, patterns, operations, release
 
 * `sqlite3` runs with `isolation_level=None`; `db.transaction()` owns `BEGIN`/`COMMIT`
   and raises on nesting.
+* Canonical timestamps are fixed-width `YYYY-MM-DDTHH:MM:SS.ffffffZ`; the fraction is
+  always present so plain string order is chronological order. `schema.SCHEMA_VERSION`
+  is 3, and opening a pre-v3 database widens legacy `...SSZ` values and recomputes the
+  curated `content_hash` (which covers those timestamps). Do not drop the fraction again.
+* `RawRow.source_row` is the physical line where a CSV record starts, derived from
+  `reader.line_num` minus embedded newlines. A quoted multiline field must not shift
+  later rows.
+* `repair.export_csv` has no row cap and prefixes formula-shaped cells (and
+  `payload_json` string values) with one apostrophe; strip one leading apostrophe to
+  read the export back.
+* `reconcile` compares the newest version of each key *in the feed* with the warehouse,
+  not the newest landed version, so a watermark-skipped update fails reconciliation.
 * `etl_landing` has a foreign key to `etl_batch`, so the ledger row is inserted first and
   its counters are finalised later in the same transaction.
 * `orders` has a foreign key to `customers`; `PRAGMA foreign_keys = ON` is set in

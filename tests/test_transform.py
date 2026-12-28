@@ -54,7 +54,7 @@ def test_customer_normalisation_produces_canonical_values() -> None:
     assert result.record["full_name"] == "Ada Lovelace"
     assert result.record["country"] == "US"
     assert result.record["segment"] == "enterprise"
-    assert result.record["source_updated_at"] == "2026-01-05T09:00:00Z"
+    assert result.record["source_updated_at"] == "2026-01-05T09:00:00.000000Z"
 
 
 @pytest.mark.parametrize(

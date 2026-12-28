@@ -8,8 +8,10 @@ Each section states the problem, the pattern, and where to read the code.
 share a timestamp. Using `>=` reprocesses the entire tie group forever.
 
 **Pattern.** Watermark on the pair `(updated_at, natural_key)`, compared as a tuple.
-Because timestamps are canonicalised to `YYYY-MM-DDTHH:MM:SSZ`, that comparison is a
-plain string comparison.
+Because timestamps are canonicalised to the fixed-width form
+`YYYY-MM-DDTHH:MM:SS.ffffffZ`, that comparison is a plain string comparison. The
+fraction is always present: dropping it would make a second-precision watermark sort
+after a sub-second update in the same second and hide that update.
 
 ```python
 if position <= watermark.as_tuple() and not in_lookback_window:

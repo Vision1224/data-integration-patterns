@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
-from .timeutil import utcnow, utcnow_iso
+from .timeutil import format_ts, utcnow, utcnow_iso
 
 DEFAULT_LEASE_SECONDS = 300
 
@@ -51,7 +51,7 @@ def new_run_id() -> str:
 
 
 def _expiry(lease_seconds: int) -> str:
-    return (utcnow() + timedelta(seconds=lease_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return format_ts(utcnow() + timedelta(seconds=lease_seconds))
 
 
 def start_run(

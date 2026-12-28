@@ -32,13 +32,13 @@ import sqlite3
 from pathlib import Path
 
 from . import __version__, db, schema
-from .timeutil import utcnow_iso
+from .timeutil import parse_ts, utcnow_iso
 from .verify import Check, failures, report as verify_report
 
 FORMAT = "dip-backup/1"
 DB_FILE = "warehouse.db"
 MANIFEST_FILE = "manifest.json"
-EXPIRED_LEASE = "1970-01-01T00:00:00Z"
+EXPIRED_LEASE = "1970-01-01T00:00:00.000000Z"
 
 COUNT_TABLES = (
     "customers",
@@ -120,6 +120,21 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
 
 def checkpoints(conn: sqlite3.Connection) -> list[dict[str, object]]:
     return [_row(row) for row in conn.execute(CHECKPOINTS_SQL)]
+
+
+def _normalised_checkpoints(rows: list[dict]) -> list[dict]:
+    """Compare checkpoint positions by instant, not by stored spelling.
+
+    A snapshot taken before timestamps kept fractional seconds records the legacy shorter
+    watermark. Opening it upgrades the database, so the comparison must normalise both
+    sides rather than reject a faithful restore.
+    """
+    normalised = []
+    for row in rows:
+        item = dict(row)
+        item["watermark_ts"] = parse_ts(item.get("watermark_ts")) or item.get("watermark_ts") or ""
+        normalised.append(item)
+    return normalised
 
 
 def fence_values(conn: sqlite3.Connection) -> dict[str, int]:
@@ -352,6 +367,8 @@ def restore(
             leases = [_row(row) for row in conn.execute(LEASE_ROWS_SQL)]
         restored_counts = counts(conn)
         restored_checkpoints = checkpoints(conn)
+        restored_positions = _normalised_checkpoints(restored_checkpoints)
+        manifest_positions = _normalised_checkpoints(manifest["checkpoints"])
         integrity = conn.execute(INTEGRITY_SQL).fetchone()[0]
         report = verify_report(conn)
     finally:
@@ -366,9 +383,9 @@ def restore(
         ),
         Check(
             "checkpoints_match_manifest",
-            restored_checkpoints == manifest["checkpoints"],
+            restored_positions == manifest_positions,
             f"{len(restored_checkpoints)} checkpoint rows match the manifest"
-            if restored_checkpoints == manifest["checkpoints"]
+            if restored_positions == manifest_positions
             else "checkpoint rows differ from the manifest",
         ),
         Check(

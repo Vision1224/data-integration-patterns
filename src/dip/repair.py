@@ -138,6 +138,34 @@ def discard(conn: sqlite3.Connection, pipeline: str, quarantine_id: int, run_id:
     return True
 
 
+# Formula prefixes plus the escape marker itself. Escaping a leading apostrophe keeps
+# the export exactly reversible: "strip one leading apostrophe" is then unambiguous.
+DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "'")
+
+
+def neutralise_cell(value: object) -> str:
+    """Render one CSV cell so a spreadsheet cannot execute it as a formula.
+
+    Excel and LibreOffice evaluate a cell whose first character is ``=``, ``+``, ``-``
+    or ``@`` (and some versions treat a leading tab or carriage return the same way).
+    The OWASP mitigation is to prefix such a cell with a single apostrophe, which the
+    spreadsheet shows as text. A leading apostrophe is escaped the same way so the
+    escape itself is reversible. Ordinary values are returned unchanged.
+    """
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(DANGEROUS_PREFIXES) else text
+
+
+def _neutralise_payload(value):
+    if isinstance(value, str):
+        return neutralise_cell(value)
+    if isinstance(value, dict):
+        return {key: _neutralise_payload(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_neutralise_payload(item) for item in value]
+    return value
+
+
 def export_csv(
     conn: sqlite3.Connection,
     pipeline: str,
@@ -145,7 +173,18 @@ def export_csv(
     entity: str | None = None,
     status: str = "open",
 ) -> int:
-    entries = quarantine.all_entries(conn, pipeline=pipeline, status=status, limit=100_000)
+    """Write every matching quarantine row to ``out_path`` and return how many.
+
+    Every cell is neutralised against CSV formula injection (see
+    :func:`neutralise_cell`), and so is every string value inside ``payload_json``. There
+    is no row cap: the file contains every row that matches, not the first 100,000.
+
+    To read the export back exactly, strip one leading apostrophe from any cell that
+    starts with one and from any string value inside ``payload_json`` that starts with
+    one; every other value is written unchanged. Leading apostrophes are escaped too, so
+    that rule is unambiguous and fully reversible.
+    """
+    entries = quarantine.all_entries(conn, pipeline=pipeline, status=status, limit=None)
     rows = [entry for entry in entries if entity is None or entry.entity == entity]
     with open(out_path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -156,15 +195,17 @@ def export_csv(
         for entry in rows:
             writer.writerow(
                 [
-                    entry.quarantine_id,
-                    entry.entity,
-                    entry.natural_key,
-                    ";".join(entry.error_codes),
-                    entry.attempts,
-                    entry.source_file,
-                    entry.source_row,
-                    entry.status,
-                    json.dumps(entry.payload, sort_keys=True),
+                    neutralise_cell(entry.quarantine_id),
+                    neutralise_cell(entry.entity),
+                    neutralise_cell(entry.natural_key),
+                    neutralise_cell(";".join(entry.error_codes)),
+                    neutralise_cell(entry.attempts),
+                    neutralise_cell(entry.source_file),
+                    neutralise_cell(entry.source_row),
+                    neutralise_cell(entry.status),
+                    neutralise_cell(
+                        json.dumps(_neutralise_payload(entry.payload), sort_keys=True)
+                    ),
                 ]
             )
     return len(rows)

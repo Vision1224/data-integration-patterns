@@ -174,7 +174,7 @@ catch:
 2. kill the process with SIGKILL mid-batch
    child exit code -9 (negative = killed by signal 9)
    committed: {'customers': 116, 'orders': 44, 'batches': 7, 'landing': 171}
-   checkpoints: {'customers': '2026-01-05T15:00:00Z @ C0120', 'orders': '2026-01-05T10:45:00Z @ O00050'}
+   checkpoints: {'customers': '2026-01-05T15:00:00.000000Z @ C0120', 'orders': '2026-01-05T10:45:00.000000Z @ O00050'}
 3. recover with a normal run
    extracted 251  loaded 250  quarantined 1  skipped 0
 4. run again (nothing to do)
@@ -193,8 +193,10 @@ Four independent guards, in order of how early they act:
 3. **Upsert.** `ON CONFLICT (natural_key) DO UPDATE` means the key exists once by
    constraint, not by convention.
 4. **Guard predicate.** `WHERE excluded.content_hash <> target.content_hash AND
-   excluded.source_updated_at >= target.source_updated_at` means an identical replay
-   writes nothing and an older row can never overwrite a newer one.
+   julianday(excluded.source_updated_at) >= julianday(target.source_updated_at)` means an
+   identical replay writes nothing and an older row can never overwrite a newer one. The
+   comparison is on instants, not on the stored spelling, so a row written before
+   timestamps kept fractional seconds is still ordered correctly.
 
 ### Quarantine, not a graveyard
 
@@ -203,7 +205,11 @@ the run that saw it. Quarantine rows are unique on `(pipeline, entity, content_h
 so a feed that keeps sending the same broken record occupies one row with a rising
 `attempts` counter. `dip quarantine replay` re-runs the same rules against the stored
 payload and promotes anything that now passes - typically because a missing parent
-arrived. `dip quarantine discard` retires a record permanently.
+arrived. `dip quarantine discard` retires a record permanently. `dip quarantine export`
+writes every matching row, and prefixes any cell (or `payload_json` value) that starts
+with `=`, `+`, `-`, `@`, a tab or a carriage return with one apostrophe, so opening the
+file in a spreadsheet cannot execute source data as a formula. To read the export back,
+strip one leading apostrophe from such a cell or value.
 
 ### Two kinds of verification
 
@@ -213,8 +219,10 @@ committed, no curated row exists without a landing record.
 
 `dip reconcile` asks the harder question - does the warehouse agree with the *source*?
 It re-reads the CSV feed, re-applies the published transform and validation rules to the
-payloads that were landed, and compares the result with the curated row, column by
-column. It also accounts for every source key as loaded, quarantined or still pending.
+newest version of every key in the feed, and compares the result with the curated row,
+column by column. It also accounts for every source key as loaded, quarantined or still
+pending. Because it starts from the feed and not from the landing zone, an update the
+watermark skipped fails here even though `verify` still passes.
 
 The two are independent on purpose. A loader bug that writes the wrong value leaves the
 ledger, the landing zone and the curated tables in perfect agreement, so `verify` says
@@ -232,7 +240,7 @@ orders     301     300   301      294      6           0
 [PASS] no_phantom_keys_orders             orders: 0 curated keys are absent from the feed
 [PASS] ledger_matches_landing_orders      orders: ledger row_count 301 vs landing rows 301
 [PASS] checkpoint_covers_landed_orders    orders: 0 keys sit at or below the checkpoint without a landing record
-[PASS] projection_matches_warehouse_orders orders: 300 landed keys re-derived from their payloads, 0 disagree with the warehouse
+[PASS] projection_matches_warehouse_orders orders: 300 source keys re-derived from their newest feed version, 0 disagree with the warehouse
 [PASS] pipeline_idle                      pipeline 'sales' holds no lease
 ...
 RECONCILED
@@ -257,7 +265,7 @@ $ python -m dip backup --db warehouse.db --out backups/after-v1
 snapshot backups/after-v1  pipeline sales
   sha256  3b4a13bce2fba9d866fe07ccb723581871a0d3c540901452b418dba2fd156635
   size    376832 bytes
-  schema  version 2
+  schema  version 3
   counts  {'customers': 116, 'orders': 294, 'etl_batch': 10, ...}
   verify  VERIFIED
 

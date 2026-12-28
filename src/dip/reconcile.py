@@ -166,6 +166,17 @@ def position(spec: EntitySpec, payload: dict[str, str]) -> str:
     return parse_ts(payload.get(spec.watermark_field)) or ""
 
 
+def _stored_position(value: object) -> str:
+    """Normalise a stored watermark for comparison.
+
+    A checkpoint written before timestamps kept fractional seconds holds the legacy
+    shorter form, which does not sort against the current one even though it denotes the
+    same instant.
+    """
+    text = "" if value is None else str(value)
+    return parse_ts(text) or text
+
+
 def reconcile(
     conn: sqlite3.Connection,
     source_dir: str | Path,
@@ -206,6 +217,16 @@ def _reconcile_entity(
     source_positions = {
         row.natural_key(spec.natural_key): position(spec, dict(row.payload)) for row in source_rows
     }
+    # The newest version of each key in the feed is what the warehouse must hold. Picking
+    # it here (rather than trusting the newest *landed* version) is what catches an update
+    # the watermark skipped: the landing zone would only ever show what was processed.
+    source_newest: dict[str, tuple[tuple[str, int], RawRow]] = {}
+    for row in source_rows:
+        key = row.natural_key(spec.natural_key)
+        rank = (position(spec, dict(row.payload)), row.source_row)
+        current = source_newest.get(key)
+        if current is None or rank > current[0]:
+            source_newest[key] = (rank, row)
     largest_position = max(
         ((value, key) for key, value in source_positions.items()), default=("", "")
     )
@@ -216,11 +237,12 @@ def _reconcile_entity(
     }
     ledger = list(conn.execute(LEDGER_SQL[spec.name], (pipeline, pipeline)))
     checkpoint_row = conn.execute(CHECKPOINT_SQL[spec.name], (pipeline, pipeline)).fetchone()
-    checkpoint = (
+    stored_checkpoint = (
         (checkpoint_row["watermark_ts"] or "", checkpoint_row["watermark_key"] or "")
         if checkpoint_row is not None
         else ("", "")
     )
+    checkpoint = (_stored_position(stored_checkpoint[0]), stored_checkpoint[1])
 
     versions: dict[str, list[_Version]] = {}
     landing_rows = 0
@@ -246,7 +268,9 @@ def _reconcile_entity(
     facts.ledger_rows = sum(row["row_count"] for row in ledger)
     facts.batches = len(ledger)
     facts.largest_position = f"{largest_position[0]}@{largest_position[1]}"
-    facts.checkpoint = f"{checkpoint[0]}@{checkpoint[1]}" if checkpoint[0] else ""
+    facts.checkpoint = (
+        f"{stored_checkpoint[0]}@{stored_checkpoint[1]}" if stored_checkpoint[0] else ""
+    )
 
     unaccounted = sorted(source_keys - set(curated) - quarantined)
     backlog = [
@@ -348,13 +372,13 @@ def _reconcile_entity(
         )
     )
 
-    projection_mismatches = _projection_mismatches(spec, versions, curated, quarantined, conn)
+    projection_mismatches = _projection_mismatches(spec, source_newest, curated, quarantined, conn)
     checks.append(
         _check(
             spec,
             "projection_matches_warehouse",
             not projection_mismatches,
-            f"{len(versions)} landed keys re-derived from their payloads, "
+            f"{len(source_newest)} source keys re-derived from their newest feed version, "
             f"{len(projection_mismatches)} disagree with the warehouse"
             + _sample(projection_mismatches),
         )
@@ -374,38 +398,32 @@ def _reconcile_entity(
 
 def _projection_mismatches(
     spec: EntitySpec,
-    versions: dict[str, list[_Version]],
+    source_newest: dict[str, tuple[tuple[str, int], RawRow]],
     curated: dict[str, dict],
     quarantined: set[str],
     conn: sqlite3.Connection,
 ) -> list[str]:
-    """Re-derive each landed key from its newest landed version and diff it."""
+    """Re-derive each source key from its newest feed version and diff it.
+
+    The feed, not the landing zone, is the authority here. A version the watermark
+    skipped never reached the landing zone, so comparing only landed payloads would let
+    the warehouse keep an old value while this report said the two agreed.
+    """
     ctx = validate.ValidationContext(conn=conn)
     mismatches: list[str] = []
-    for key, landed in sorted(versions.items()):
-        newest_ts = max(version.ts for version in landed)
-        newest = [version for version in landed if version.ts == newest_ts]
-        accepted = []
-        rejected = False
-        for version in newest:
-            record, issues = assess(spec, version.payload, ctx)
-            if validate.has_errors(issues):
-                rejected = True
-            else:
-                accepted.append(record)
-
+    for key, (_, raw) in sorted(source_newest.items()):
+        record, issues = assess(spec, dict(raw.payload), ctx)
         row = curated.get(key)
-        if accepted:
-            if row is None:
-                mismatches.append(f"{key}: missing from the warehouse")
-                continue
-            if not any(_matches(row, record) for record in accepted):
-                mismatches.append(f"{key}: " + _difference(row, accepted[0]))
+        if validate.has_errors(issues):
+            # Nothing at the newest position is loadable: the key must be held in the
+            # quarantine, and an older curated version may legitimately still be present.
+            if key not in quarantined and row is None:
+                mismatches.append(f"{key}: rejected by the rules but absent from the quarantine")
             continue
-        # Nothing at the newest position is loadable: the key must be held in the
-        # quarantine, and an older curated version may legitimately still be present.
-        if rejected and key not in quarantined and row is None:
-            mismatches.append(f"{key}: rejected by the rules but absent from the quarantine")
+        if row is None:
+            mismatches.append(f"{key}: missing from the warehouse")
+        elif not _matches(row, record):
+            mismatches.append(f"{key}: " + _difference(row, record))
     return mismatches
 
 

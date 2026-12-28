@@ -16,7 +16,7 @@ from __future__ import annotations
 import sqlite3
 
 from .models import LoadStats, StagedRecord, content_hash
-from .timeutil import utcnow_iso
+from .timeutil import parse_ts, utcnow_iso
 
 CUSTOMER_UPSERT = """
 INSERT INTO customers (
@@ -38,7 +38,7 @@ ON CONFLICT (customer_id) DO UPDATE SET
     last_batch_id     = excluded.last_batch_id,
     loaded_at         = excluded.loaded_at
 WHERE excluded.content_hash <> customers.content_hash
-  AND excluded.source_updated_at >= customers.source_updated_at
+  AND julianday(excluded.source_updated_at) >= julianday(customers.source_updated_at)
 """
 
 ORDER_UPSERT = """
@@ -60,7 +60,7 @@ ON CONFLICT (order_id) DO UPDATE SET
     last_batch_id     = excluded.last_batch_id,
     loaded_at         = excluded.loaded_at
 WHERE excluded.content_hash <> orders.content_hash
-  AND excluded.source_updated_at >= orders.source_updated_at
+  AND julianday(excluded.source_updated_at) >= julianday(orders.source_updated_at)
 """
 
 STATE_LOOKUP = {
@@ -69,6 +69,17 @@ STATE_LOOKUP = {
 }
 
 UPSERTS = {"customers": CUSTOMER_UPSERT, "orders": ORDER_UPSERT}
+
+
+def _older(candidate: object, current: object) -> bool:
+    """True when *candidate* is chronologically older than *current*.
+
+    Compared as instants rather than strings so a row written before timestamps kept
+    fractional seconds cannot make a genuinely newer update look stale.
+    """
+    left = parse_ts(candidate) or ("" if candidate is None else str(candidate))
+    right = parse_ts(current) or ("" if current is None else str(current))
+    return left < right
 
 
 def classify(
@@ -84,7 +95,7 @@ def classify(
         return "insert"
     if existing["content_hash"] == record_hash:
         return "unchanged"
-    if updated_at < existing["source_updated_at"]:
+    if _older(updated_at, existing["source_updated_at"]):
         return "stale"
     return "update"
 

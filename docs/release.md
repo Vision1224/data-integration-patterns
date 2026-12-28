@@ -100,7 +100,7 @@ and reports per-entity rows, keys, backlog and a projection diff:
 | `ledger_balanced_*` | a batch's row count is not loaded + quarantined + skipped |
 | `checkpoint_within_feed_*` | the watermark sits beyond the newest source position |
 | `checkpoint_covers_landed_*` | the watermark is at or beyond a key with no landing record |
-| `projection_matches_warehouse_*` | a landed payload re-derives to a value the warehouse does not hold |
+| `projection_matches_warehouse_*` | the newest source version of a key differs from the value the warehouse holds |
 
 `backlog_*` is informational: it counts the keys ahead of the checkpoint, so a partial load
 explains itself instead of looking like a mismatch.

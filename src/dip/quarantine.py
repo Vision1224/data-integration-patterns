@@ -116,7 +116,10 @@ def open_entries(
 
 
 def all_entries(
-    conn: sqlite3.Connection, pipeline: str | None = None, status: str | None = None, limit: int = 50
+    conn: sqlite3.Connection,
+    pipeline: str | None = None,
+    status: str | None = None,
+    limit: int | None = 50,
 ) -> list[QuarantineEntry]:
     sql = "SELECT * FROM etl_quarantine WHERE 1 = 1"
     params: list[object] = []
@@ -126,8 +129,10 @@ def all_entries(
     if status:
         sql += " AND status = ?"
         params.append(status)
-    sql += " ORDER BY quarantine_id DESC LIMIT ?"
-    params.append(limit)
+    sql += " ORDER BY quarantine_id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
     return [_entry(row) for row in conn.execute(sql, params)]
 
 

@@ -146,9 +146,11 @@ Two informational checks (`quarantine_backlog`, `runs_not_stuck`) report state w
 failing the run.
 
 `dip reconcile` (`reconcile.py`) asks whether the warehouse agrees with the *source*. It
-re-reads the CSV feed, groups the landing zone by natural key, re-applies the publishable
-rules (`transform`, `validate`) to the newest landed payload of each key, and diffs the
-result with the curated row - column by column, not just by count.
+re-reads the CSV feed, picks the newest version of each key from the feed, re-applies the
+publishable rules (`transform`, `validate`) to it, and diffs the result with the curated
+row - column by column, not just by count. Starting from the feed rather than the landing
+zone is what catches an update the watermark skipped: the landing zone only ever holds
+what the pipeline processed.
 
 | Check family | Question |
 | --- | --- |
@@ -157,7 +159,7 @@ result with the curated row - column by column, not just by count.
 | `ledger_matches_landing_*`, `ledger_balanced_*` | do the ledger and the landing zone still agree? |
 | `checkpoint_within_feed_*` | is the watermark inside the feed's position range? |
 | `checkpoint_covers_landed_*` | is the watermark past a key that never landed? |
-| `projection_matches_warehouse_*` | does each landed payload re-derive to the stored row? |
+| `projection_matches_warehouse_*` | does the newest source version of each key re-derive to the stored row? |
 | `backlog_*` (informational) | how much of the feed is still ahead of the checkpoint? |
 
 The split matters. A loader that writes the wrong value leaves the ledger, the landing

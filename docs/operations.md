@@ -168,20 +168,34 @@ dip reconcile --db warehouse.db --source-dir data/raw
 ```
 
 `reconcile` re-reads the feed, re-applies the transform and validation rules to the
-landing payloads, and diffs the result with the curated tables. Exit `1` means the
-warehouse and the feed disagree; the failing check names say which way:
+newest version of each key in the feed, and diffs the result with the curated tables.
+Exit `1` means the warehouse and the feed disagree; the failing check names say which
+way:
 
 | Failure | Meaning |
 | --- | --- |
 | `source_keys_accounted_*` | source keys are in neither the warehouse nor the quarantine |
 | `no_phantom_keys_*` | curated rows that the feed does not contain |
-| `projection_matches_warehouse_*` | a landed payload re-derives to a different value |
+| `projection_matches_warehouse_*` | the newest source version of a key differs from the stored row |
 | `checkpoint_within_feed_*` | the watermark sits past the newest source position |
 | `checkpoint_covers_landed_*` | the watermark is past a key that was never landed |
 
 `backlog_*` is informational and counts what is still ahead of the checkpoint. Reconcile
 against a quiet pipeline; a live lease is reported so the numbers are not mistaken for a
 finished load.
+
+## Exporting the quarantine
+
+```bash
+dip quarantine export --db warehouse.db --out quarantine.csv
+```
+
+The export contains every matching row; it is not capped. A cell (and any string value
+inside `payload_json`) that begins with `=`, `+`, `-`, `@`, a tab or a carriage return is
+written with one leading apostrophe, the OWASP mitigation for CSV formula injection, so a
+spreadsheet cannot execute source data. Leading apostrophes are escaped the same way, so
+reading the file back is exact: strip one leading apostrophe from any cell or
+`payload_json` value that starts with one.
 
 ## Monitoring queries
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from .entities import SPECS
 from .models import batch_checksum
+from .timeutil import parse_ts
 
 INFORMATIONAL = "informational"
 
@@ -153,6 +154,11 @@ def _checksums(conn: sqlite3.Connection, spec, pipeline: str | None) -> Check:
     return Check(f"batch_checksums_{spec.name}", not mismatched, detail)
 
 
+def _normalised_ts(value: object) -> str:
+    text = "" if value is None else str(value)
+    return parse_ts(text) or text
+
+
 def _checkpoint_current(conn: sqlite3.Connection, spec, pipeline: str | None) -> Check:
     checkpoint = conn.execute(
         "SELECT watermark_ts, watermark_key FROM etl_checkpoint "
@@ -165,16 +171,20 @@ def _checkpoint_current(conn: sqlite3.Connection, spec, pipeline: str | None) ->
             True,
             f"{spec.name}: no checkpoint yet (nothing committed)",
         )
-    latest = conn.execute(
+    # Compare in Python, not with ORDER BY: a database written before timestamps kept
+    # fractional seconds holds the legacy shorter form, which does not sort against the
+    # current one even though it denotes the same instant.
+    batches = conn.execute(
         "SELECT watermark_ts, watermark_key FROM etl_batch "
-        "WHERE entity = ? AND watermark_ts IS NOT NULL AND (? IS NULL OR pipeline = ?) "
-        "ORDER BY watermark_ts DESC, watermark_key DESC LIMIT 1",
+        "WHERE entity = ? AND watermark_ts IS NOT NULL AND (? IS NULL OR pipeline = ?)",
         (spec.name, pipeline, pipeline),
-    ).fetchone()
-    if latest is None:
+    ).fetchall()
+    if not batches:
         return Check(f"checkpoint_current_{spec.name}", True, f"{spec.name}: no stream batches")
-    cp = (checkpoint["watermark_ts"] or "", checkpoint["watermark_key"] or "")
-    last = (latest["watermark_ts"] or "", latest["watermark_key"] or "")
+    cp = (_normalised_ts(checkpoint["watermark_ts"]), checkpoint["watermark_key"] or "")
+    last = max(
+        (_normalised_ts(row["watermark_ts"]), row["watermark_key"] or "") for row in batches
+    )
     ok = cp >= last
     return Check(
         f"checkpoint_current_{spec.name}",
