@@ -71,7 +71,7 @@ def test_empty_values_are_allowed() -> None:
     }
 
 
-@pytest.mark.parametrize("raw", ["A=1;", "A=1;;;", "A=1;;; ", 'A="1";', "A='1' ; "])
+@pytest.mark.parametrize("raw", ["A=1;", "A=1;;;", "A=1;;; ", 'A="1";', "A='1' ; "], ids=["plain-trailing", "empty-trailing", "spaced-trailing", "double-quoted", "single-quoted"])
 def test_trailing_semicolons_and_quotes_yield_same_result(raw: str) -> None:
     assert parse_connection_string(raw) == {"a": "1"}
 
@@ -132,7 +132,7 @@ def test_doubled_equals_in_keys_is_literal() -> None:
     }
 
 
-@pytest.mark.parametrize("raw", ["", "   ", ";", ";;", " ; ; "])
+@pytest.mark.parametrize("raw", ["", "   ", ";", ";;", " ; ; "], ids=["empty", "whitespace", "semicolon", "repeated-semicolon", "spaced-semicolons"])
 def test_empty_and_whitespace_only_strings_return_empty_dict(raw: str) -> None:
     assert parse_connection_string(raw) == {}
 
@@ -150,7 +150,7 @@ def test_repeated_keys_use_last_value() -> None:
     }
 
 
-@pytest.mark.parametrize("bad_input", [None, b"A=1", 5])
+@pytest.mark.parametrize("bad_input", [None, b"A=1", 5], ids=["none", "bytes", "integer"])
 def test_non_string_input_raises_type_error(bad_input: object) -> None:
     with pytest.raises(TypeError, match=r"^connection string must be str$"):
         parse_connection_string(bad_input)  # type: ignore[arg-type]
@@ -174,6 +174,7 @@ def test_non_string_input_raises_type_error(bad_input: object) -> None:
         "==",
         "a==b",
     ],
+    ids=["missing-equals", "later-missing-equals", "leading-missing-equals", "bare-segment", "unterminated-double-quote", "unterminated-single-quote", "garbage-after-quote", "empty-quoted-value", "mismatched-quote", "quote-in-unquoted-value", "double-quoted-key", "single-quoted-key", "bare-equals", "escaped-equals-without-value"],
 )
 def test_invalid_segments_raise_value_error(raw: str) -> None:
     with pytest.raises(ValueError) as exc_info:
@@ -192,6 +193,7 @@ def test_invalid_segments_raise_value_error(raw: str) -> None:
         ('A=1;B="oops', "segment 2: unterminated quoted value"),
         ('A=1;B="x"junk', "segment 2: unexpected text after closing quote"),
     ],
+    ids=["double-quoted-key", "single-quoted-key", "bare-segment", "empty-key", "unterminated-quote", "garbage-after-quote"],
 )
 def test_error_messages_report_one_based_segment_position(raw: str, expected: str) -> None:
     with pytest.raises(ValueError) as exc_info:
@@ -210,6 +212,7 @@ def test_error_messages_report_one_based_segment_position(raw: str, expected: st
         "A=1;  =  ;B=2",
         '="quoted"',
     ],
+    ids=["empty", "spaced", "after-segment", "bare-equals", "spaced-segment", "quoted-value"],
 )
 def test_empty_key_raises_value_error(raw: str) -> None:
     with pytest.raises(ValueError, match="empty key") as exc_info:
@@ -217,7 +220,7 @@ def test_empty_key_raises_value_error(raw: str) -> None:
     assert len(str(exc_info.value)) < 100
 
 
-@pytest.mark.parametrize("raw", LEAK_CASES)
+@pytest.mark.parametrize("raw", LEAK_CASES, ids=["unterminated-quote", "garbage-after-quote", "single-quote-tail", "empty-key-tail", "semicolon-in-value", "bare-segment-tail", "missing-equals"])
 def test_error_messages_never_leak_input_text(raw: str) -> None:
     with pytest.raises(ValueError) as exc_info:
         parse_connection_string(raw)
@@ -230,6 +233,21 @@ def test_error_messages_never_leak_input_text(raw: str) -> None:
     for token in FORBIDDEN_LEAK_TOKENS:
         assert token not in msg
         assert token not in rep
+
+
+def test_leading_bom_is_stripped() -> None:
+    assert parse_connection_string("\ufeffServer=x") == {"server": "x"}
+
+
+@pytest.mark.parametrize(
+    "invisible",
+    ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\x00", "\x01"],
+    ids=["zero-width-space", "zero-width-non-joiner", "zero-width-joiner", "word-joiner", "bom-in-key", "soft-hyphen", "nul-control", "control-character"],
+)
+def test_invisible_characters_in_keys_are_rejected(invisible: str) -> None:
+    with pytest.raises(ValueError, match=r"^segment 1: invalid character in key$") as exc_info:
+        parse_connection_string(f"Ser{invisible}ver=x")
+    assert invisible not in str(exc_info.value)
 
 
 def test_linear_time_scaling() -> None:

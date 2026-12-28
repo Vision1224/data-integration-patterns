@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 
 def parse_connection_string(s: str) -> dict[str, str]:
     """Parse a SQL Server style connection string into a lowercase-keyed dict.
@@ -23,6 +25,9 @@ def parse_connection_string(s: str) -> dict[str, str]:
     """
     if not isinstance(s, str):
         raise TypeError("connection string must be str")
+
+    # Connection strings copied from text sources may carry a leading BOM.
+    s = s.removeprefix("\ufeff")
 
     result: dict[str, str] = {}
     n = len(s)
@@ -75,6 +80,10 @@ def parse_connection_string(s: str) -> dict[str, str]:
         key = raw_key.strip().lower()
         if not key:
             raise ValueError(f"segment {segment}: empty key") from None
+        if any(unicodedata.category(ch) in {"Cc", "Cf"} for ch in key):
+            raise ValueError(
+                f"segment {segment}: invalid character in key"
+            ) from None
         i += 1  # consume '='
 
         while i < n and s[i].isspace():
