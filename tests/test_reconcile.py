@@ -257,3 +257,58 @@ def test_a_regressed_row_is_caught(loaded, entity: str) -> None:
 
     assert not result["ok"]
     assert not check(result, f"projection_matches_warehouse_{entity}")["ok"]
+
+
+def test_rejected_newest_version_without_quarantine_fails_reconcile(warehouse) -> None:
+    """A watermark-skipped invalid update must fail reconcile even with an older curated row."""
+    ts = "2026-05-01T10:00:00Z"
+    valid = customer_row("C1", ts, email="c1@example.com", full_name="Valid")
+    invalid = customer_row("C1", ts, email="not-an-email", full_name="Invalid")
+
+    write_feed(warehouse, customers=[valid])
+    warehouse.run(batch_size=10)
+
+    write_feed(warehouse, customers=[valid, invalid])
+    warehouse.run(batch_size=10)
+
+    assert warehouse.count("SELECT COUNT(*) FROM customers WHERE customer_id = 'C1'") == 1
+    assert warehouse.count("SELECT COUNT(*) FROM etl_quarantine") == 0
+
+    result = reconcile_warehouse(warehouse)
+    assert not result["ok"]
+    assert not check(result, "projection_matches_warehouse_customers")["ok"]
+
+
+def test_reconcile_requires_newest_rejected_version_in_quarantine(warehouse) -> None:
+    """An older quarantined version for the same key must not mask a skipped newer bad version."""
+    earlier = customer_row("C1", "2026-05-01T09:00:00Z", email="bad-old")
+    valid = customer_row("C1", "2026-05-01T10:00:00Z", email="c1@example.com", full_name="Valid")
+    skipped_bad = customer_row("C1", "2026-05-01T10:00:00Z", email="bad-new", full_name="Invalid")
+
+    write_feed(warehouse, customers=[earlier])
+    warehouse.run(batch_size=10)
+    write_feed(warehouse, customers=[earlier, valid])
+    warehouse.run(batch_size=10)
+    write_feed(warehouse, customers=[earlier, valid, skipped_bad])
+    warehouse.run(batch_size=10)
+
+    assert warehouse.count("SELECT COUNT(*) FROM customers WHERE customer_id = 'C1'") == 1
+    assert warehouse.count("SELECT COUNT(*) FROM etl_quarantine WHERE natural_key = 'C1'") == 1
+
+    result = reconcile_warehouse(warehouse)
+    assert not result["ok"]
+    assert not check(result, "projection_matches_warehouse_customers")["ok"]
+
+
+def test_quarantined_newest_version_with_older_curated_row_reconciles(warehouse) -> None:
+    """When the newest rejected version is actually quarantined, keeping the older row is valid."""
+    valid = customer_row("C1", "2026-05-01T09:00:00Z", email="c1@example.com", full_name="Valid")
+    bad_later = customer_row("C1", "2026-05-01T10:00:00Z", email="not-an-email", full_name="Bad")
+
+    write_feed(warehouse, customers=[valid])
+    warehouse.run(batch_size=10)
+    write_feed(warehouse, customers=[valid, bad_later])
+    warehouse.run(batch_size=10)
+
+    result = reconcile_warehouse(warehouse)
+    assert result["ok"], result["failures"]

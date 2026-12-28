@@ -167,8 +167,34 @@ def extract(
     return result
 
 
-def batch(rows: Sequence[RawRow], size: int) -> Iterator[list[RawRow]]:
+def _position(row: RawRow, spec: EntitySpec) -> tuple[str, str]:
+    ts = parse_ts(row.payload.get(spec.watermark_field))
+    key = row.natural_key(spec.natural_key)
+    return (ts or "", key)
+
+
+def batch(
+    rows: Sequence[RawRow], size: int, spec: EntitySpec | None = None
+) -> Iterator[list[RawRow]]:
+    """Yield slices of ``rows``, never splitting a watermark tie group.
+
+    When ``spec`` is supplied, adjacent rows with the same ``(updated_at, natural_key)``
+    stay in one batch so committing it cannot advance the checkpoint past an uncommitted
+    version sharing that exact watermark position.
+    """
     if size <= 0:
         raise ValueError("batch size must be positive")
-    for start in range(0, len(rows), size):
-        yield list(rows[start : start + size])
+    if spec is None:
+        for start in range(0, len(rows), size):
+            yield list(rows[start : start + size])
+        return
+
+    index = 0
+    total = len(rows)
+    while index < total:
+        end = min(index + size, total)
+        boundary = _position(rows[end - 1], spec)
+        while end < total and _position(rows[end], spec) == boundary:
+            end += 1
+        yield list(rows[index:end])
+        index = end

@@ -167,7 +167,7 @@ class Pipeline:
         ctx = validate.ValidationContext(conn=self.conn)
         entity_stats = LoadStats()
         seq = 0
-        for rows in batch_rows(extracted.rows, cfg.batch_size):
+        for rows in batch_rows(extracted.rows, cfg.batch_size, spec):
             if cfg.max_batches is not None and seq >= cfg.max_batches:
                 break
             if self.hooks.on_batch_start:

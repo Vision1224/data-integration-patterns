@@ -53,9 +53,13 @@ LANDING_SQL = {
     ),
 }
 
-QUARANTINE_KEYS_SQL = {
-    "customers": "SELECT DISTINCT natural_key FROM etl_quarantine WHERE entity = 'customers'",
-    "orders": "SELECT DISTINCT natural_key FROM etl_quarantine WHERE entity = 'orders'",
+QUARANTINE_VERSIONS_SQL = {
+    "customers": (
+        "SELECT DISTINCT natural_key, content_hash FROM etl_quarantine WHERE entity = 'customers'"
+    ),
+    "orders": (
+        "SELECT DISTINCT natural_key, content_hash FROM etl_quarantine WHERE entity = 'orders'"
+    ),
 }
 
 LEDGER_SQL = {
@@ -232,8 +236,12 @@ def _reconcile_entity(
     )
 
     curated = {row[spec.natural_key]: dict(row) for row in conn.execute(CURATED_SQL[spec.name])}
-    quarantined = {
-        row["natural_key"] for row in conn.execute(QUARANTINE_KEYS_SQL[spec.name]) if row["natural_key"]
+    quarantined_rows = list(conn.execute(QUARANTINE_VERSIONS_SQL[spec.name]))
+    quarantined = {row["natural_key"] for row in quarantined_rows if row["natural_key"]}
+    quarantined_versions = {
+        (row["natural_key"], row["content_hash"])
+        for row in quarantined_rows
+        if row["natural_key"] and row["content_hash"]
     }
     ledger = list(conn.execute(LEDGER_SQL[spec.name], (pipeline, pipeline)))
     checkpoint_row = conn.execute(CHECKPOINT_SQL[spec.name], (pipeline, pipeline)).fetchone()
@@ -372,7 +380,9 @@ def _reconcile_entity(
         )
     )
 
-    projection_mismatches = _projection_mismatches(spec, source_newest, curated, quarantined, conn)
+    projection_mismatches = _projection_mismatches(
+        spec, source_newest, curated, quarantined_versions, conn
+    )
     checks.append(
         _check(
             spec,
@@ -400,7 +410,7 @@ def _projection_mismatches(
     spec: EntitySpec,
     source_newest: dict[str, tuple[tuple[str, int], RawRow]],
     curated: dict[str, dict],
-    quarantined: set[str],
+    quarantined_versions: set[tuple[str, str]],
     conn: sqlite3.Connection,
 ) -> list[str]:
     """Re-derive each source key from its newest feed version and diff it.
@@ -415,9 +425,9 @@ def _projection_mismatches(
         record, issues = assess(spec, dict(raw.payload), ctx)
         row = curated.get(key)
         if validate.has_errors(issues):
-            # Nothing at the newest position is loadable: the key must be held in the
-            # quarantine, and an older curated version may legitimately still be present.
-            if key not in quarantined and row is None:
+            # Nothing at the newest position is loadable: that rejected version must be
+            # held in the quarantine even when an older curated version is still present.
+            if (key, raw.content_hash) not in quarantined_versions:
                 mismatches.append(f"{key}: rejected by the rules but absent from the quarantine")
             continue
         if row is None:
