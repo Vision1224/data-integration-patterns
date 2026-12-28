@@ -11,7 +11,8 @@ def parse_connection_string(s: str) -> dict[str, str]:
     are literal and a doubled quote character (``""`` or ``''``) stands for one
     quote; surrounding quotes are removed while inner whitespace is preserved.
     Empty segments are ignored, repeated keys take the last value, and a
-    segment without ``=`` or with malformed quoting raises ``ValueError``.
+    segment without ``=``, with an empty key, or with malformed quoting raises
+    ``ValueError``.
     """
     result: dict[str, str] = {}
     n = len(s)
@@ -35,6 +36,8 @@ def parse_connection_string(s: str) -> dict[str, str]:
             raise ValueError(f"missing '=' in connection string segment: {segment!r}")
 
         key = s[key_start:i].strip().lower()
+        if not key:
+            raise ValueError("empty key in connection string segment")
         i += 1  # consume '='
 
         while i < n and s[i].isspace():

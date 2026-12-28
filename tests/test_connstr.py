@@ -102,3 +102,19 @@ def test_repeated_keys_use_last_value() -> None:
 def test_invalid_segments_raise_value_error(raw: str) -> None:
     with pytest.raises(ValueError):
         parse_connection_string(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "=value",
+        " = value",
+        "A=1;=2",
+        "=",
+        "A=1;  =  ;B=2",
+        '="quoted"',
+    ],
+)
+def test_empty_key_raises_value_error(raw: str) -> None:
+    with pytest.raises(ValueError, match="empty key"):
+        parse_connection_string(raw)
