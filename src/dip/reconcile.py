@@ -218,9 +218,6 @@ def _reconcile_entity(
 
     source_rows = read_source(source_dir / spec.source_file, spec)
     source_keys = {row.natural_key(spec.natural_key) for row in source_rows}
-    source_positions = {
-        row.natural_key(spec.natural_key): position(spec, dict(row.payload)) for row in source_rows
-    }
     # The newest version of each key in the feed is what the warehouse must hold. Picking
     # it here (rather than trusting the newest *landed* version) is what catches an update
     # the watermark skipped: the landing zone would only ever show what was processed.
@@ -231,6 +228,10 @@ def _reconcile_entity(
         current = source_newest.get(key)
         if current is None or rank > current[0]:
             source_newest[key] = (rank, row)
+    # A feed may repeat a key out of order, so the last occurrence is not necessarily the
+    # newest. Describe each key by its newest position: the largest position, the backlog
+    # and the checkpoint comparison must agree with the projection above.
+    source_positions = {key: rank[0] for key, (rank, _) in source_newest.items()}
     largest_position = max(
         ((value, key) for key, value in source_positions.items()), default=("", "")
     )
