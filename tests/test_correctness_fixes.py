@@ -13,7 +13,7 @@ import json
 import pytest
 
 from conftest import customer_row, order_row, write_feed
-from dip import db, reconcile, repair, schema, verify
+from dip import backup, db, reconcile, repair, schema, verify
 from dip.entities import CUSTOMERS
 from dip.extract import read_source
 from dip.models import content_hash
@@ -174,6 +174,57 @@ def test_a_v2_warehouse_has_its_stored_timestamps_widened_on_upgrade(warehouse) 
     assert row["source_updated_at"] == "2026-01-05T09:00:00.000000Z"
     assert row["loaded_at"] == "2026-01-05T09:00:00.000000Z"
     assert row["content_hash"] != legacy_hash, "the hash must be rebuilt from the widened row"
+    assert reconciled["ok"], reconciled["failures"]
+
+
+def test_a_v2_snapshot_restores_and_reconciles(warehouse, tmp_path) -> None:
+    """An upgrade must not make a snapshot taken by the previous release unusable."""
+    write_feed(
+        warehouse,
+        customers=[customer_row("C1", "2026-01-05T09:00:00Z", full_name="Ann Old")],
+    )
+    warehouse.run(batch_size=10)
+
+    legacy = "2026-01-05T09:00:00Z"
+    legacy_hash = content_hash(
+        {
+            "customer_id": "C1",
+            "email": "c1@example.com",
+            "full_name": "Ann Old",
+            "country": "US",
+            "segment": "smb",
+            "is_deleted": 0,
+            "source_created_at": legacy,
+            "source_updated_at": legacy,
+        }
+    )
+    conn = warehouse.connect()
+    try:
+        with db.transaction(conn):
+            conn.execute(
+                "UPDATE customers SET source_created_at = ?, source_updated_at = ?, "
+                "loaded_at = ?, content_hash = ? WHERE customer_id = 'C1'",
+                (legacy, legacy, legacy, legacy_hash),
+            )
+            conn.execute(
+                "UPDATE etl_checkpoint SET watermark_ts = '2026-01-05T09:00:00Z'"
+            )
+            conn.execute("UPDATE etl_batch SET watermark_ts = '2026-01-05T09:00:00Z'")
+            conn.execute("UPDATE etl_schema SET version = 2")
+    finally:
+        conn.close()
+
+    snapshot = tmp_path / "snapshot"
+    backup.create(warehouse.db_path, snapshot)
+    result = backup.restore(snapshot, tmp_path / "restored.db")
+
+    assert result["ok"], result["failures"]
+    conn = db.connect(tmp_path / "restored.db")
+    try:
+        assert conn.execute("SELECT MAX(version) FROM etl_schema").fetchone()[0] == schema.SCHEMA_VERSION
+        reconciled = reconcile.reconcile(conn, warehouse.source_dir)
+    finally:
+        conn.close()
     assert reconciled["ok"], reconciled["failures"]
 
 

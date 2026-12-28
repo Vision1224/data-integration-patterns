@@ -137,6 +137,22 @@ def _normalised_checkpoints(rows: list[dict]) -> list[dict]:
     return normalised
 
 
+def _counts_match(restored: dict[str, int], expected: dict[str, int]) -> bool:
+    """Compare table counts, allowing ``etl_schema`` to grow by version rows.
+
+    Opening an older artifact appends this release's version row, so its history table
+    legitimately has more rows than the manifest recorded. Every data and control table
+    must still match exactly; only the schema history may grow.
+    """
+    for table in COUNT_TABLES:
+        if table == "etl_schema":
+            if restored[table] < expected[table]:
+                return False
+        elif restored[table] != expected[table]:
+            return False
+    return True
+
+
 def fence_values(conn: sqlite3.Connection) -> dict[str, int]:
     return {row["pipeline"]: row["fence"] for row in conn.execute(LEASE_ROWS_SQL)}
 
@@ -269,7 +285,7 @@ def inspect(backup_dir: str | Path) -> dict[str, object]:
             )
             add(
                 "counts_match_manifest",
-                snapshot_counts == manifest["counts"],
+                _counts_match(snapshot_counts, manifest["counts"]),
                 f"{snapshot_counts} vs manifest {manifest['counts']}",
             )
             add(
@@ -378,7 +394,7 @@ def restore(
         Check("integrity_check", integrity == "ok", f"PRAGMA integrity_check = {integrity}"),
         Check(
             "counts_match_manifest",
-            restored_counts == manifest["counts"],
+            _counts_match(restored_counts, manifest["counts"]),
             f"{restored_counts} vs manifest {manifest['counts']}",
         ),
         Check(
