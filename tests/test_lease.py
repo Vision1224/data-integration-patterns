@@ -405,3 +405,40 @@ def test_the_cli_replay_exits_two_when_superseded(warehouse, monkeypatch, capsys
     assert stolen
     assert code == 2
     assert "replay was superseded" in capsys.readouterr().err
+
+
+def test_stale_handle_cannot_update_quarantine_on_still_rejected_replay(warehouse) -> None:
+    """A replay whose lease was taken over must not bump quarantine failure metadata."""
+    from conftest import customer_row, write_feed
+    from dip.entities import BY_NAME
+
+    write_feed(
+        warehouse,
+        customers=[customer_row("C1", "2026-05-01T10:00:00Z", email="not-an-email")],
+    )
+    warehouse.run(batch_size=10)
+
+    before = warehouse.rows(
+        "SELECT attempts, last_attempt_at, error_codes, messages_json "
+        "FROM etl_quarantine WHERE natural_key = 'C1'"
+    )
+    assert len(before) == 1
+    snapshot = tuple(before[0])
+
+    stale = start(warehouse, lease_seconds=0)
+    current = start(warehouse, lease_seconds=300)
+
+    conn = warehouse.connect()
+    try:
+        with pytest.raises(runlog.LeaseLost):
+            repair._replay_entity(conn, "sales", BY_NAME["customers"], stale)
+    finally:
+        conn.close()
+
+    after = warehouse.rows(
+        "SELECT attempts, last_attempt_at, error_codes, messages_json "
+        "FROM etl_quarantine WHERE natural_key = 'C1'"
+    )
+    assert tuple(after[0]) == snapshot
+    lock = lease_row(warehouse)
+    assert (lock["run_id"], lock["fence"]) == (current.run_id, current.fence)

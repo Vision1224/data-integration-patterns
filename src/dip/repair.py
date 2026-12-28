@@ -72,6 +72,7 @@ def _replay_entity(
             )
         if validate.has_errors(issues):
             with db.transaction(conn):
+                runlog.assert_lease(conn, handle)
                 quarantine.bump_failure(conn, entry.quarantine_id, issues, now=now)
             result["still_rejected"] += 1
             continue

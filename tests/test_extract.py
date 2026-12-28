@@ -153,3 +153,38 @@ def test_batching_covers_every_row_once() -> None:
 def test_batch_rejects_a_non_positive_size() -> None:
     with pytest.raises(ValueError):
         list(batch([], 0))
+
+
+def test_stop_and_resume_does_not_lose_later_version_in_tie_group(warehouse) -> None:
+    """Two versions sharing (updated_at, natural_key) must not lose the later one on resume."""
+    from conftest import customer_row as make_customer, write_feed
+
+    ts = "2026-05-01T10:00:00Z"
+    write_feed(
+        warehouse,
+        customers=[
+            make_customer("C1", ts, full_name="First Name"),
+            make_customer("C1", ts, full_name="Second Name"),
+        ],
+    )
+
+    warehouse.run(batch_size=1, max_batches=1)
+    warehouse.run(batch_size=1)
+
+    rows = warehouse.rows("SELECT full_name FROM customers WHERE customer_id = 'C1'")
+    assert [row["full_name"] for row in rows] == ["Second Name"]
+
+
+def test_batch_keeps_identical_watermark_positions_together() -> None:
+    from dip.models import RawRow
+
+    ts = "2026-01-05T10:00:00Z"
+    raws = [
+        RawRow("customers", "f.csv", 2, customer_row("C1", ts)),
+        RawRow("customers", "f.csv", 3, {**customer_row("C1", ts), "full_name": "Updated"}),
+        RawRow("customers", "f.csv", 4, customer_row("C2", ts)),
+    ]
+    chunks = list(batch(raws, 1, CUSTOMERS))
+    assert [len(chunk) for chunk in chunks] == [2, 1]
+    assert chunks[0] == raws[:2]
+    assert chunks[1] == raws[2:]
