@@ -8,13 +8,14 @@ require ``reconcile`` to notice. Several of them also assert that ``verify`` sti
 
 from __future__ import annotations
 
+import csv
 import json
 
 import pytest
 
 from conftest import customer_row, order_row, write_feed
 from dip import db, load, reconcile, validate, verify
-from dip.entities import BY_NAME
+from dip.entities import BY_NAME, CUSTOMERS
 
 
 def reconcile_warehouse(warehouse) -> dict:
@@ -312,3 +313,30 @@ def test_quarantined_newest_version_with_older_curated_row_reconciles(warehouse)
 
     result = reconcile_warehouse(warehouse)
     assert result["ok"], result["failures"]
+
+
+def test_an_out_of_order_duplicate_does_not_look_like_a_checkpoint_beyond_the_feed(warehouse) -> None:
+    """A repeated key delivered after a newer version must not understate the feed's position."""
+    newer = customer_row("C1", "2026-05-01T10:00:00Z", full_name="Ann New")
+    older = customer_row("C1", "2026-05-01T09:00:00Z", full_name="Ann Old")
+    write_feed(warehouse, customers=[newer], orders=[])
+
+    # write_feed orders rows by timestamp; deliver the older duplicate last instead.
+    path = warehouse.source_dir / CUSTOMERS.source_file
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(CUSTOMERS.columns))
+        writer.writeheader()
+        for row in (newer, older):
+            writer.writerow({column: row.get(column, "") for column in CUSTOMERS.columns})
+
+    warehouse.run(batch_size=10)
+    assert warehouse.rows("SELECT full_name FROM customers WHERE customer_id = 'C1'")[0][
+        "full_name"
+    ] == "Ann New"
+
+    result = reconcile_warehouse(warehouse)
+
+    assert result["ok"], result["failures"]
+    assert result["entities"]["customers"]["largest_source_position"].startswith(
+        "2026-05-01T10:00:00"
+    )
