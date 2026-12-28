@@ -459,9 +459,7 @@ def cmd_selftest(args) -> int:
 
 def cmd_quarantine_list(args) -> int:
     conn = _connect(args)
-    entries = quarantine.all_entries(conn, args.pipeline, args.status, args.limit)
-    if args.entity:
-        entries = [entry for entry in entries if entry.entity == args.entity]
+    entries = quarantine.all_entries(conn, args.pipeline, args.status, args.limit, args.entity)
     if args.json:
         print(
             json.dumps(

@@ -7,6 +7,7 @@ import sqlite3
 
 import pytest
 
+from conftest import customer_row, order_row, write_feed
 from dip import db
 from dip.cli import main
 
@@ -172,3 +173,41 @@ def test_a_busy_pipeline_exits_with_code_two(cwd, capsys) -> None:
 
     assert main(["run", "--db", "wh.db", "--source-dir", "data/raw"]) == 2
     assert "leased" in capsys.readouterr().err
+
+
+def test_quarantine_list_filters_by_entity_before_the_limit(cwd, capsys, warehouse) -> None:
+    # An order is rejected first, then three customers. With --entity orders the limit
+    # must count order rows, not the newest rows of every entity.
+    write_feed(
+        warehouse,
+        customers=[],
+        orders=[order_row("O1", "C-MISSING", "2026-01-05T09:00:00Z")],
+    )
+    warehouse.run(batch_size=10)
+    write_feed(
+        warehouse,
+        customers=[
+            customer_row(f"C{i}", "2026-01-05T09:00:00Z", email="not-an-email")
+            for i in range(1, 4)
+        ],
+        orders=[],
+    )
+    warehouse.run(batch_size=10)
+    capsys.readouterr()
+
+    assert main(
+        [
+            "quarantine",
+            "list",
+            "--db",
+            str(warehouse.db_path),
+            "--entity",
+            "orders",
+            "--limit",
+            "3",
+            "--json",
+        ]
+    ) == 0
+    entries = json.loads(capsys.readouterr().out)
+    assert [entry["natural_key"] for entry in entries] == ["O1"]
+
