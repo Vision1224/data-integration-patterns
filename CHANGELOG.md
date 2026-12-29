@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 * A source file with no header row (for example a zero-byte export) stops the
   run with an error instead of reporting success with nothing loaded.
+* So does an unclosed quote in the header, which turned the whole file into one
+  column name.
 * A timestamp whose UTC offset pushes it outside years 1 to 9999 is quarantined
   instead of stopping the run with `OverflowError`.
 * `24:00` is rejected on every Python version. Python 3.14 read it as the next

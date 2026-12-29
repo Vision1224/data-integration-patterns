@@ -201,3 +201,11 @@ def test_read_source_rejects_a_feed_with_no_header(tmp_path, content) -> None:
 def test_read_source_accepts_a_header_only_feed(tmp_path) -> None:
     path = write_customers(tmp_path, [])
     assert read_source(path, CUSTOMERS) == []
+
+
+def test_read_source_rejects_an_unterminated_quote_in_the_header(tmp_path) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    header, rest = path.read_bytes().split(b"\r\n", 1)
+    path.write_bytes(header + b',"note\r\n' + rest)
+    with pytest.raises(ValueError, match="line break in the header"):
+        read_source(path, CUSTOMERS)
