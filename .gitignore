@@ -13,6 +13,7 @@ warehouse.db-*
 restored.db
 restored.db-*
 backups/
+quarantine.csv
 .demo/
 *.log
 .pytest_cache/

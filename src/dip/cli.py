@@ -47,6 +47,14 @@ def _common() -> argparse.ArgumentParser:
     return parser
 
 
+def _count(text: str) -> int:
+    """A whole number that SQLite and the clock can both hold."""
+    value = int(text)
+    if not 0 <= value < 2**63:
+        raise argparse.ArgumentTypeError(f"must be between 0 and 2**63-1, got {text}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = _common()
     parser = argparse.ArgumentParser(
@@ -72,13 +80,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--batch-size", type=int, default=100)
     run.add_argument("--lookback", type=int, default=0, help="re-read this many seconds behind the watermark")
     run.add_argument("--full", action="store_true", help="ignore the watermark and re-read the whole feed")
-    run.add_argument("--max-batches", type=int, default=None, help="stop after N batches per entity")
-    run.add_argument("--lease-seconds", type=int, default=runlog.DEFAULT_LEASE_SECONDS)
+    run.add_argument("--max-batches", type=_count, default=None, help="stop after N batches per entity")
+    run.add_argument("--lease-seconds", type=_count, default=runlog.DEFAULT_LEASE_SECONDS)
     run.add_argument("--json", action="store_true")
     run.set_defaults(func=cmd_run)
 
     status = sub.add_parser("status", parents=[common], help="show checkpoints, runs and table counts")
-    status.add_argument("--limit", type=int, default=5)
+    status.add_argument("--limit", type=_count, default=5)
     status.add_argument("--json", action="store_true")
     status.set_defaults(func=cmd_status)
 
@@ -124,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     q_list = quarantine_sub.add_parser("list", parents=[common], help="list rejected records")
     q_list.add_argument("--entity", choices=[spec.name for spec in SPECS])
     q_list.add_argument("--status", choices=("open", "replayed", "discarded"), default="open")
-    q_list.add_argument("--limit", type=int, default=20)
+    q_list.add_argument("--limit", type=_count, default=20)
     q_list.add_argument("--json", action="store_true")
     q_list.set_defaults(func=cmd_quarantine_list)
 
@@ -134,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     q_replay.set_defaults(func=cmd_quarantine_replay)
 
     q_discard = quarantine_sub.add_parser("discard", parents=[common], help="retire a rejected record")
-    q_discard.add_argument("--id", type=int, required=True, dest="quarantine_id")
+    q_discard.add_argument("--id", type=_count, required=True, dest="quarantine_id")
     q_discard.set_defaults(func=cmd_quarantine_discard)
 
     q_export = quarantine_sub.add_parser("export", parents=[common], help="export rejected records to CSV")
@@ -584,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (OSError, ValueError, csv.Error, sqlite3.DatabaseError) as exc:
+    except (OSError, ValueError, OverflowError, csv.Error, sqlite3.DatabaseError) as exc:
         # Bad input or an unusable file: one line, not a traceback.
         print(f"error: {exc}", file=sys.stderr)
         return 1

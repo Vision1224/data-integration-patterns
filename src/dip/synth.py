@@ -106,8 +106,17 @@ def _amount(rng: random.Random, value: float) -> str:
     return f" {value:.2f} "
 
 
+#: The built-in defects name specific rows, so a feed cannot be smaller than this.
+MIN_CUSTOMERS = 40
+MIN_ORDERS = 36
+
+
 def build(seed: int = 42, n_customers: int = 120, n_orders: int = 300) -> Dataset:
     """Version 1: a first full extract with the defects listed in the module docstring."""
+    if n_customers < MIN_CUSTOMERS or n_orders < MIN_ORDERS:
+        raise ValueError(
+            f"a feed needs at least {MIN_CUSTOMERS} customers and {MIN_ORDERS} orders"
+        )
     rng = random.Random(seed)
     dataset = Dataset()
 

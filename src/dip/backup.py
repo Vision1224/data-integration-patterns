@@ -229,6 +229,19 @@ def create(db_path: str | Path, out_dir: str | Path, label: str | None = None) -
     return manifest
 
 
+def _manifest_problem(manifest: dict) -> str | None:
+    """Name the first part of a manifest that restore could not safely read."""
+    database = manifest.get("database")
+    if not isinstance(database, dict) or not {"file", "sha256", "size"} <= database.keys():
+        return "has no usable 'database' entry"
+    if not isinstance(manifest.get("counts"), dict):
+        return "has no usable 'counts' entry"
+    rows = manifest.get("checkpoints")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return "has no usable 'checkpoints' entry"
+    return None
+
+
 def load_manifest(backup_dir: str | Path) -> dict[str, object]:
     path = Path(backup_dir) / MANIFEST_FILE
     if not path.exists():
@@ -237,8 +250,13 @@ def load_manifest(backup_dir: str | Path) -> dict[str, object]:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BackupCorrupt(f"unreadable manifest {path}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise BackupCorrupt(f"refusing to restore {backup_dir}: the manifest is not an object")
     if manifest.get("format") != FORMAT:
         raise BackupCorrupt(f"unsupported backup format {manifest.get('format')!r} (want {FORMAT})")
+    problem = _manifest_problem(manifest)
+    if problem:
+        raise BackupCorrupt(f"refusing to restore {backup_dir}: manifest {problem}")
     return manifest
 
 
@@ -278,6 +296,7 @@ def inspect(backup_dir: str | Path) -> dict[str, object]:
                 foreign_keys = len(list(copy.execute(FOREIGN_KEYS_SQL)))
                 snapshot_counts = counts(copy)
                 version = copy.execute(SCHEMA_VERSION_SQL).fetchone()[0]
+                snapshot_positions = _normalised_checkpoints(checkpoints(copy))
             finally:
                 copy.close()
             add("integrity_check", integrity == "ok", f"PRAGMA integrity_check = {integrity}")
@@ -290,6 +309,13 @@ def inspect(backup_dir: str | Path) -> dict[str, object]:
                 "counts_match_manifest",
                 _counts_match(snapshot_counts, manifest["counts"]),
                 f"{snapshot_counts} vs manifest {manifest['counts']}",
+            )
+            matches = snapshot_positions == _normalised_checkpoints(manifest["checkpoints"])
+            add(
+                "checkpoints_match_manifest",
+                matches,
+                f"{len(snapshot_positions)} checkpoint rows "
+                + ("match the manifest" if matches else "differ from the manifest"),
             )
             add(
                 "schema_supported",
