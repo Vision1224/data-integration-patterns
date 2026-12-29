@@ -27,3 +27,5 @@ were added, so no earlier number was ever published.
 * Commands that only read or repair no longer create an empty database when the
   path is mistyped.
 * A refused restore says which check failed and why.
+* `dip backup` and `dip quarantine export` refuse to write over the database
+  they are reading, including through links.

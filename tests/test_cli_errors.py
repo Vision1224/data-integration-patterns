@@ -159,4 +159,5 @@ def test_a_damaged_manifest_is_refused_before_the_target_is_touched(tmp_path, ca
 def test_a_deeply_nested_manifest_is_refused(tmp_path, capsys):
     (tmp_path / "snap").mkdir()
     (tmp_path / "snap" / "manifest.json").write_text("[" * 100_000)
-    _fails(capsys, ["restore", "--from", "snap"], "unreadable manifest", code=3)
+    _fails(capsys, ["restore", "--from", "snap", "--db", "new.db"], "unreadable manifest", code=3)
+    assert not (tmp_path / "new.db").exists()

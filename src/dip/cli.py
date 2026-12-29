@@ -565,9 +565,12 @@ def cmd_quarantine_discard(args) -> int:
 def cmd_quarantine_export(args) -> int:
     if not _require_database(args.db):
         return 1
+    if db.is_database_file(args.out, args.db):
+        print(f"error: refusing to write {args.out}: it is the database itself", file=sys.stderr)
+        return 1
     conn = _connect(args)
-    count = repair.export_csv(conn, args.pipeline, args.out, args.entity)
-    print(f"exported {count} record(s) to {args.out}")
+    exported = repair.export_csv(conn, args.pipeline, args.out, args.entity)
+    print(f"exported {exported} record(s) to {args.out}")
     conn.close()
     return 0
 

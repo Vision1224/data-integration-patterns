@@ -137,7 +137,8 @@ dip restore --db warehouse.db --from backups/pre-v3
 What it does, in order:
 
 1. Checks the artifact against its manifest (checksum, size, SQLite integrity, foreign
-   keys, counts, checkpoints, schema version). Any mismatch is a refusal - exit `3` - and the target
+   keys, counts, checkpoints) and that this release supports
+   its schema version. Any mismatch is a refusal - exit `3` - and the target
    is untouched.
 2. Refuses to replace a database whose pipeline lease is live - exit `2` - unless
    `--force` is given. The running process holds the old file open, so its work would be

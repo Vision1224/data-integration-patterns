@@ -169,6 +169,9 @@ def create(db_path: str | Path, out_dir: str | Path, label: str | None = None) -
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     artifact = out / DB_FILE
+    for path in (artifact, out / MANIFEST_FILE):
+        if db.is_database_file(path, source):
+            raise BackupError(f"refusing to write {path}: it is the database itself")
 
     live = db.connect(source)
     try:
@@ -234,6 +237,15 @@ def _manifest_problem(manifest: dict) -> str | None:
     database = manifest.get("database")
     if not isinstance(database, dict) or not {"file", "sha256", "size"} <= database.keys():
         return "has no usable 'database' entry"
+    name = database["file"]
+    if (
+        not isinstance(name, str)
+        or name in ("", ".", "..")
+        or name != Path(name).name
+        or not name.isprintable()
+        or len(name) > 200
+    ):
+        return "names an artifact that is not a plain file name"
     counts = manifest.get("counts")
     if not isinstance(counts, dict) or not set(COUNT_TABLES) <= counts.keys():
         return "has no usable 'counts' entry"
@@ -276,57 +288,61 @@ def inspect(backup_dir: str | Path) -> dict[str, object]:
     def add(name: str, ok: bool, detail: str) -> None:
         checks.append(Check(name, ok, detail))
 
-    add("artifact_present", artifact.exists(), f"{artifact} exists")
-    if artifact.exists():
-        digest = sha256(artifact)
-        add(
-            "artifact_checksum",
-            digest == manifest["database"]["sha256"],
-            f"sha256 {digest[:16]}... vs manifest {str(manifest['database']['sha256'])[:16]}...",
-        )
-        add(
-            "artifact_size",
-            artifact.stat().st_size == manifest["database"]["size"],
-            f"{artifact.stat().st_size} bytes vs manifest {manifest['database']['size']}",
-        )
+    add("artifact_present", artifact.is_file(), f"{artifact} is a file")
+    if artifact.is_file():
         try:
-            copy = sqlite3.connect(artifact.resolve().as_uri() + "?mode=ro", uri=True)
-            copy.row_factory = sqlite3.Row
+            digest = sha256(artifact)
+            add(
+                "artifact_checksum",
+                digest == manifest["database"]["sha256"],
+                f"sha256 {digest[:16]}... vs manifest {str(manifest['database']['sha256'])[:16]}...",
+            )
+            add(
+                "artifact_size",
+                artifact.stat().st_size == manifest["database"]["size"],
+                f"{artifact.stat().st_size} bytes vs manifest {manifest['database']['size']}",
+            )
             try:
-                integrity = copy.execute(INTEGRITY_SQL).fetchone()[0]
-                foreign_keys = len(list(copy.execute(FOREIGN_KEYS_SQL)))
-                snapshot_counts = counts(copy)
-                version = copy.execute(SCHEMA_VERSION_SQL).fetchone()[0]
-                snapshot_positions = _normalised_checkpoints(checkpoints(copy))
-            finally:
-                copy.close()
-            add("integrity_check", integrity == "ok", f"PRAGMA integrity_check = {integrity}")
-            add(
-                "foreign_keys",
-                foreign_keys == 0,
-                f"{foreign_keys} foreign key violations",
-            )
-            add(
-                "counts_match_manifest",
-                _counts_match(snapshot_counts, manifest["counts"]),
-                f"{snapshot_counts} vs manifest {manifest['counts']}",
-            )
-            matches = snapshot_positions == _normalised_checkpoints(manifest["checkpoints"])
-            add(
-                "checkpoints_match_manifest",
-                matches,
-                f"{len(snapshot_positions)} checkpoint rows "
-                + ("match the manifest" if matches else "differ from the manifest"),
-            )
-            add(
-                "schema_supported",
-                version is not None and version <= schema.SCHEMA_VERSION,
-                f"backup schema {version}, toolkit schema {schema.SCHEMA_VERSION}",
-            )
-        except sqlite3.Error as exc:
-            add("integrity_check", False, f"cannot read the artifact as a database: {exc}")
+                copy = sqlite3.connect(artifact.resolve().as_uri() + "?mode=ro", uri=True)
+                copy.row_factory = sqlite3.Row
+                try:
+                    integrity = copy.execute(INTEGRITY_SQL).fetchone()[0]
+                    foreign_keys = len(list(copy.execute(FOREIGN_KEYS_SQL)))
+                    snapshot_counts = counts(copy)
+                    version = copy.execute(SCHEMA_VERSION_SQL).fetchone()[0]
+                    snapshot_positions = _normalised_checkpoints(checkpoints(copy))
+                finally:
+                    copy.close()
+                add("integrity_check", integrity == "ok", f"PRAGMA integrity_check = {integrity}")
+                add(
+                    "foreign_keys",
+                    foreign_keys == 0,
+                    f"{foreign_keys} foreign key violations",
+                )
+                add(
+                    "counts_match_manifest",
+                    _counts_match(snapshot_counts, manifest["counts"]),
+                    f"{snapshot_counts} vs manifest {manifest['counts']}",
+                )
+                matches = snapshot_positions == _normalised_checkpoints(manifest["checkpoints"])
+                add(
+                    "checkpoints_match_manifest",
+                    matches,
+                    f"{len(snapshot_positions)} checkpoint rows "
+                    + ("match the manifest" if matches else "differ from the manifest"),
+                )
+                add(
+                    "schema_supported",
+                    version is not None and version <= schema.SCHEMA_VERSION,
+                    f"backup schema {version}, toolkit schema {schema.SCHEMA_VERSION}",
+                )
+            except sqlite3.Error as exc:
+                add("integrity_check", False, f"cannot read the artifact as a database: {exc}")
+        except (OSError, OverflowError, ValueError) as exc:
+            add("artifact_readable", False, f"cannot check the artifact: {exc}")
 
     failed = failures(checks)
+
     return {
         "ok": not failed,
         "manifest": manifest,
@@ -364,6 +380,7 @@ def restore(
             for check in inspection["checks"]
             if not check["ok"]
         )
+        reasons = " ".join(reasons.split())  # keep the refusal to one line
         raise BackupCorrupt(f"refusing to restore {backup_dir}: {reasons}")
     manifest = inspection["manifest"]
     assert manifest is not None  # inspection proved it loads
