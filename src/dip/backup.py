@@ -387,7 +387,8 @@ def restore(
     assert manifest is not None  # inspection proved it loads
     artifact = Path(backup_dir) / str(manifest["database"]["file"])
 
-    target = Path(db_path)
+    # Restore into the file a symlink points at, so the link and every path to it agree.
+    target = Path(os.path.realpath(db_path))
     if target.exists() and not force:
         lease = live_lease(target)
         if lease is not None:

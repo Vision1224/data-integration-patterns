@@ -152,3 +152,16 @@ def test_a_snapshot_with_a_nonsense_schema_version_is_refused(tmp_path, capsys):
         manifest["database"].update(sha256=backup.sha256(artifact), size=artifact.stat().st_size)
 
     _damaged(tmp_path, capsys, corrupt)
+
+
+def test_restore_through_a_symlink_restores_the_real_database(tmp_path, capsys):
+    assert main(["backup", "--db", "d/warehouse.db", "--out", "snap"]) == 0
+    assert main(["init", "--db", "d/other.db"]) == 0
+    os.symlink(tmp_path / "d" / "other.db", tmp_path / "link.db")
+
+    assert main(["restore", "--from", "snap", "--db", "link.db"]) == 0
+
+    assert (tmp_path / "link.db").is_symlink()
+    capsys.readouterr()
+    assert main(["status", "--db", "d/other.db", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["tables"]["customers"] == 116
