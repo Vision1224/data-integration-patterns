@@ -188,3 +188,41 @@ def test_batch_keeps_identical_watermark_positions_together() -> None:
     assert [len(chunk) for chunk in chunks] == [2, 1]
     assert chunks[0] == raws[:2]
     assert chunks[1] == raws[2:]
+
+
+@pytest.mark.parametrize("content", [b"", b"\xef\xbb\xbf"], ids=["zero-bytes", "bom-only"])
+def test_read_source_rejects_a_feed_with_no_header(tmp_path, content) -> None:
+    path = tmp_path / CUSTOMERS.source_file
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match="no header row"):
+        read_source(path, CUSTOMERS)
+
+
+def test_read_source_accepts_a_header_only_feed(tmp_path) -> None:
+    path = write_customers(tmp_path, [])
+    assert read_source(path, CUSTOMERS) == []
+
+
+def test_read_source_rejects_an_unterminated_quote_in_the_header(tmp_path) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    header, rest = path.read_bytes().split(b"\r\n", 1)
+    path.write_bytes(header + b',"note\r\n' + rest)
+    with pytest.raises(ValueError, match="unclosed quote"):
+        read_source(path, CUSTOMERS)
+
+
+@pytest.mark.parametrize("name", [b"note\n(optional)", b"note\n(optional, extra)", b'note\n""x""'])
+def test_read_source_accepts_a_multiline_name_on_an_extra_column(tmp_path, name) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    header, row = path.read_bytes().split(b"\r\n", 1)
+    path.write_bytes(header + b',"' + name + b'"\r\n' + row)
+    assert len(read_source(path, CUSTOMERS)) == 1
+
+
+def test_read_source_rejects_an_unclosed_header_quote_before_quoted_data(tmp_path) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    header, row = path.read_bytes().split(b"\r\n", 1)
+    quoted = b'"' + row.rstrip(b"\r\n").replace(b",", b'","') + b'"\r\n'
+    path.write_bytes(header + b',"note\r\n' + quoted)
+    with pytest.raises(ValueError, match="unclosed quote"):
+        read_source(path, CUSTOMERS)
