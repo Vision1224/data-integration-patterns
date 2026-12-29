@@ -87,6 +87,18 @@ class _LineTracker:
         return line
 
 
+def _check_header(path: Path) -> None:
+    """Parse the header strictly: an unclosed quote there swallows the data rows.
+
+    Data rows stay lenient so that a bad record is quarantined rather than fatal.
+    """
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        try:
+            next(csv.reader(handle, strict=True), None)
+        except csv.Error as exc:
+            raise ValueError(f"{path.name}: bad header, check for an unclosed quote ({exc})") from exc
+
+
 def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
     """Read a CSV feed into :class:`RawRow` objects with 1-based physical line numbers.
 
@@ -96,16 +108,13 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
     in the file.
     """
     rows: list[RawRow] = []
+    _check_header(path)
     with path.open(newline="", encoding="utf-8-sig") as handle:
         tracker = _LineTracker(handle)
         reader = csv.DictReader(tracker)
         if reader.fieldnames is None:
             # A header-only feed is a quiet period; no header at all is a broken export.
             raise ValueError(f"{path.name}: file is empty, no header row")
-        # An unclosed quote swallows data into a column name, which then holds a line break
-        # plus the delimiters or quotes of the rows below.
-        if any(set(name) & {"\r", "\n"} and set(name) & {",", '"'} for name in reader.fieldnames):
-            raise ValueError(f"{path.name}: line break in the header, check for an unclosed quote")
         missing = [column for column in spec.required_columns if column not in reader.fieldnames]
         if missing:
             raise ValueError(f"{path.name}: missing required columns {missing}")
