@@ -100,7 +100,8 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
         tracker = _LineTracker(handle)
         reader = csv.DictReader(tracker)
         if reader.fieldnames is None:
-            return rows
+            # A header-only feed is a quiet period; no header at all is a broken export.
+            raise ValueError(f"{path.name}: file is empty, no header row")
         missing = [column for column in spec.required_columns if column not in reader.fieldnames]
         if missing:
             raise ValueError(f"{path.name}: missing required columns {missing}")

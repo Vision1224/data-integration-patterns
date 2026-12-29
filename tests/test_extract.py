@@ -188,3 +188,16 @@ def test_batch_keeps_identical_watermark_positions_together() -> None:
     assert [len(chunk) for chunk in chunks] == [2, 1]
     assert chunks[0] == raws[:2]
     assert chunks[1] == raws[2:]
+
+
+@pytest.mark.parametrize("content", [b"", b"\xef\xbb\xbf"], ids=["zero-bytes", "bom-only"])
+def test_read_source_rejects_a_feed_with_no_header(tmp_path, content) -> None:
+    path = tmp_path / CUSTOMERS.source_file
+    path.write_bytes(content)
+    with pytest.raises(ValueError, match="no header row"):
+        read_source(path, CUSTOMERS)
+
+
+def test_read_source_accepts_a_header_only_feed(tmp_path) -> None:
+    path = write_customers(tmp_path, [])
+    assert read_source(path, CUSTOMERS) == []
