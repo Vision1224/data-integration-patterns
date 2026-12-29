@@ -102,8 +102,8 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
         if reader.fieldnames is None:
             # A header-only feed is a quiet period; no header at all is a broken export.
             raise ValueError(f"{path.name}: file is empty, no header row")
-        # An unclosed quote swallows the data into one column name, leaving nothing to read.
-        if any("\n" in name or "\r" in name for name in reader.fieldnames):
+        # An unclosed quote swallows the data rows, commas and all, into one column name.
+        if any("," in name and ("\n" in name or "\r" in name) for name in reader.fieldnames):
             raise ValueError(f"{path.name}: line break in the header, check for an unclosed quote")
         missing = [column for column in spec.required_columns if column not in reader.fieldnames]
         if missing:
