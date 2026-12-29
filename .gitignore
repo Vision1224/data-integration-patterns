@@ -10,6 +10,9 @@ venv/
 data/
 warehouse.db
 warehouse.db-*
+restored.db
+restored.db-*
+backups/
 .demo/
 *.log
 .pytest_cache/

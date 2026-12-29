@@ -332,9 +332,12 @@ def restore(
     """Replace ``db_path`` with the snapshot in ``backup_dir``."""
     inspection = inspect(backup_dir)
     if not inspection["ok"]:
-        raise BackupCorrupt(
-            f"refusing to restore {backup_dir}: {', '.join(inspection['failures'])}"
+        reasons = "; ".join(
+            f"{check['name']}: {check['detail']}"
+            for check in inspection["checks"]
+            if not check["ok"]
         )
+        raise BackupCorrupt(f"refusing to restore {backup_dir}: {reasons}")
     manifest = inspection["manifest"]
     assert manifest is not None  # inspection proved it loads
     artifact = Path(backup_dir) / str(manifest["database"]["file"])

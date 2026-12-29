@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sqlite3
@@ -244,6 +245,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_status(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     payload: dict[str, object] = {"database": str(args.db), "pipeline": args.pipeline}
 
@@ -342,6 +345,8 @@ def cmd_status(args) -> int:
 
 
 def cmd_verify(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     result = verify.report(conn, args.pipeline)
     if args.json:
@@ -458,6 +463,8 @@ def cmd_selftest(args) -> int:
 
 
 def cmd_quarantine_list(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     entries = quarantine.all_entries(conn, args.pipeline, args.status, args.limit, args.entity)
     if args.json:
@@ -508,6 +515,8 @@ def cmd_quarantine_list(args) -> int:
 
 
 def cmd_quarantine_replay(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     try:
         summary = repair.replay(conn, args.pipeline, args.entity)
@@ -532,6 +541,8 @@ def cmd_quarantine_replay(args) -> int:
 
 
 def cmd_quarantine_discard(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     ok = repair.discard(conn, args.pipeline, args.quarantine_id)
     print(
@@ -544,6 +555,8 @@ def cmd_quarantine_discard(args) -> int:
 
 
 def cmd_quarantine_export(args) -> int:
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     count = repair.export_csv(conn, args.pipeline, args.out, args.entity)
     print(f"exported {count} record(s) to {args.out}")
@@ -555,6 +568,8 @@ def cmd_reset(args) -> int:
     if not args.yes:
         print("refusing to clear checkpoints without --yes", file=sys.stderr)
         return 2
+    if not _require_database(args.db):
+        return 1
     conn = _connect(args)
     with db.transaction(conn):
         cleared = checkpoint.reset(conn, args.pipeline, args.entity)
@@ -567,7 +582,12 @@ def cmd_reset(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError, csv.Error, sqlite3.DatabaseError) as exc:
+        # Bad input or an unusable file: one line, not a traceback.
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

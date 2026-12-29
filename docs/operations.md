@@ -7,7 +7,7 @@ python -m dip run --db warehouse.db --source-dir data/raw --batch-size 500
 python -m dip verify --db warehouse.db || alert "warehouse verification failed"
 ```
 
-`run` exits `0` on success, `1` on an unhandled error, `2` when another run holds the
+`run` exits `0` on success, `1` on bad input or an unexpected error, `2` when another run holds the
 lease. Treat `2` as "try again later", not as a failure.
 
 Exit `2` also covers a run that was superseded while it was working, including a

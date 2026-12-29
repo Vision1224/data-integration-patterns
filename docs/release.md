@@ -153,7 +153,7 @@ What it does, in order:
 Restoring into a new path is always safe:
 
 ```bash
-dip restore --db warehouse.db --from backups/pre-v3
+dip restore --db restored.db --from backups/pre-v3
 dip verify --db restored.db
 dip run --db restored.db --source-dir data/raw     # resumes from the snapshot's checkpoint
 ```
@@ -196,7 +196,7 @@ new file.
 
 | Command | `0` | `1` | `2` | `3` |
 | --- | --- | --- | --- | --- |
-| `run` | success | unhandled error | pipeline busy, or superseded | - |
+| `run` | success | bad input or unexpected error | pipeline busy, or superseded | - |
 | `verify` | all checks pass | a check failed | - | - |
 | `reconcile` | reconciled | mismatch | - | - |
 | `backup` | snapshot written and verified | cannot read the database | - | - |
