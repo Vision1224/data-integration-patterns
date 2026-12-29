@@ -34,7 +34,11 @@ ON CONFLICT (pipeline, entity, content_hash) DO UPDATE SET
     batch_id        = excluded.batch_id,
     run_id          = excluded.run_id,
     status          = CASE WHEN etl_quarantine.status = 'discarded'
-                           THEN 'discarded' ELSE 'open' END
+                           THEN 'discarded' ELSE 'open' END,
+    resolved_at     = CASE WHEN etl_quarantine.status = 'replayed'
+                           THEN NULL ELSE etl_quarantine.resolved_at END,
+    resolution_run_id = CASE WHEN etl_quarantine.status = 'replayed'
+                             THEN NULL ELSE etl_quarantine.resolution_run_id END
 """
 
 
@@ -109,7 +113,7 @@ def open_entries(
         sql += " AND entity = ?"
         params.append(entity)
     sql += " ORDER BY quarantine_id"
-    if limit:
+    if limit is not None:
         sql += " LIMIT ?"
         params.append(limit)
     return [_entry(row) for row in conn.execute(sql, params)]

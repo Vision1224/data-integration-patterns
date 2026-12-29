@@ -205,13 +205,6 @@ def test_open_entries_are_ascending_and_limited(conn) -> None:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "open_entries treats limit=0 as 'no limit' because of `if limit:`; an explicit "
-        "zero limit must return no rows, unlike all_entries which honours LIMIT 0"
-    ),
-)
 def test_open_entries_with_an_explicit_zero_limit_returns_nothing(conn) -> None:
     record(conn, raw_order("O1"), now=T0)
     assert quarantine.open_entries(conn, PIPELINE, limit=0) == []
@@ -342,14 +335,6 @@ def test_re_quarantining_a_replayed_entry_reopens_it(conn) -> None:
     assert row["last_attempt_at"] == T2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "record() moves a replayed row back to 'open' but leaves resolved_at and "
-        "resolution_run_id from the previous resolution, so an open row can carry a "
-        "stale resolution"
-    ),
-)
 def test_a_reopened_entry_does_not_carry_stale_resolution_metadata(conn) -> None:
     row = reopen_replayed(conn)
     assert row["resolved_at"] is None
