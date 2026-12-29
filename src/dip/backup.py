@@ -234,7 +234,8 @@ def _manifest_problem(manifest: dict) -> str | None:
     database = manifest.get("database")
     if not isinstance(database, dict) or not {"file", "sha256", "size"} <= database.keys():
         return "has no usable 'database' entry"
-    if not isinstance(manifest.get("counts"), dict):
+    counts = manifest.get("counts")
+    if not isinstance(counts, dict) or not set(COUNT_TABLES) <= counts.keys():
         return "has no usable 'counts' entry"
     rows = manifest.get("checkpoints")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -248,7 +249,7 @@ def load_manifest(backup_dir: str | Path) -> dict[str, object]:
         raise BackupCorrupt(f"no {MANIFEST_FILE} in {backup_dir}: not a dip backup")
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise BackupCorrupt(f"unreadable manifest {path}: {exc}") from exc
     if not isinstance(manifest, dict):
         raise BackupCorrupt(f"refusing to restore {backup_dir}: the manifest is not an object")

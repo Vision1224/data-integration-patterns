@@ -137,7 +137,7 @@ dip restore --db warehouse.db --from backups/pre-v3
 What it does, in order:
 
 1. Checks the artifact against its manifest (checksum, size, SQLite integrity, foreign
-   keys, counts, schema version). Any mismatch is a refusal - exit `3` - and the target
+   keys, counts, checkpoints, schema version). Any mismatch is a refusal - exit `3` - and the target
    is untouched.
 2. Refuses to replace a database whose pipeline lease is live - exit `2` - unless
    `--force` is given. The running process holds the old file open, so its work would be
@@ -199,7 +199,7 @@ new file.
 | `run` | success | bad input or unexpected error | pipeline busy, or superseded | - |
 | `verify` | all checks pass | a check failed | - | - |
 | `reconcile` | reconciled | mismatch | - | - |
-| `backup` | snapshot written and verified | cannot read the database | - | - |
+| `backup` | snapshot written and verified | cannot read the database, or the snapshot fails verification | - | - |
 | `restore` | restored and verified | post-restore check failed | a live lease blocks it | the artifact is not usable |
 | `selftest` | passed | failed | - | - |
 

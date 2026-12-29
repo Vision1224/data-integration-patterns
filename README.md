@@ -122,7 +122,8 @@ python -m dip verify --db restored.db
 | `dip selftest [--workdir DIR] [--json]` | verify this installation end to end |
 
 Exit codes: `0` success, `1` verification failure, `2` pipeline busy (or a restore
-blocked by a live lease), `3` a backup artifact that does not match its manifest. Bad input or an unreadable file also exits `1`, with one `error:` line.
+blocked by a live lease), `3` a backup artifact that does not match its manifest. Bad input or an unreadable file also prints one `error:` line and exits `1`
+(a damaged backup exits `3`, and a misspelled option exits `2` with the usage text).
 
 ## How the pieces fit
 

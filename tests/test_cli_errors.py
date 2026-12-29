@@ -136,6 +136,8 @@ def _snapshot(capsys):
         lambda m: {"format": m["format"]},
         lambda m: {**m, "database": "warehouse.db"},
         lambda m: {key: value for key, value in m.items() if key != "counts"},
+        lambda m: {**m, "counts": {}},
+        lambda m: {**m, "counts": {k: v for k, v in m["counts"].items() if k != "orders"}},
         lambda m: {**m, "checkpoints": [1]},
         lambda m: {**m, "checkpoints": []},
     ],
@@ -152,3 +154,9 @@ def test_a_damaged_manifest_is_refused_before_the_target_is_touched(tmp_path, ca
     assert err.startswith("error: refusing to restore") or err.startswith("error: unsupported"), err
     assert len(err.splitlines()) == 1
     assert (tmp_path / "target.db").read_bytes() == before
+
+
+def test_a_deeply_nested_manifest_is_refused(tmp_path, capsys):
+    (tmp_path / "snap").mkdir()
+    (tmp_path / "snap" / "manifest.json").write_text("[" * 100_000)
+    _fails(capsys, ["restore", "--from", "snap"], "unreadable manifest", code=3)
