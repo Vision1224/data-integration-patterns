@@ -33,7 +33,6 @@ _FALLBACK_FORMATS = (
 )
 
 
-
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -107,7 +106,8 @@ def _written_as_hour_24(text: str, value: datetime) -> bool:
     """
     if (value.hour, value.minute, value.second, value.microsecond) != (0, 0, 0, 0):
         return False
-    for found in re.finditer("(?=24)", text):
+    # The hour starts by index 11, so a long tail of "24"s costs nothing.
+    for found in re.finditer("(?=24)", text[:13]):
         start = found.start()
         try:
             earlier = datetime.fromisoformat(f"{text[:start]}23{text[start + 2 :]}")
