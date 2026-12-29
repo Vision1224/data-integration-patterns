@@ -29,3 +29,5 @@ were added, so no earlier number was ever published.
 * A refused restore says which check failed and why.
 * `dip backup` and `dip quarantine export` refuse to write over the database
   they are reading, including through links.
+* `dip selftest --workdir` refuses a directory that already holds files it would
+  write.

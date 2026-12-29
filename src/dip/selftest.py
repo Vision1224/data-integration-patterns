@@ -18,6 +18,7 @@ recovery, and points at the demo for the rest.
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import sqlite3
@@ -51,6 +52,13 @@ def run(
 ) -> dict[str, object]:
     started = time.monotonic()
     temporary = workdir is None
+    if workdir is not None:
+        # The test writes and replaces these names, so none may already be there.
+        for name in ("warehouse.db", "restored.db", "backup", "raw", "raw-copy"):
+            if os.path.lexists(Path(workdir) / name):
+                raise ValueError(
+                    f"{workdir} already holds {name}: give --workdir a new or empty directory"
+                )
     root = Path(workdir) if workdir is not None else Path(tempfile.mkdtemp(prefix="dip-selftest-"))
 
     checks: list[dict[str, object]] = []

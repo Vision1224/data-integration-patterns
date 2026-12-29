@@ -24,7 +24,7 @@ dip selftest
 ```
 
 Twelve checks, about a second, no network, everything under a temporary directory that is
-removed afterwards (`--workdir DIR` keeps it, `--json` prints machine-readable output).
+removed afterwards (`--workdir DIR` keeps it and must be new or empty, `--json` prints machine-readable output).
 
 | Check | What it proves |
 | --- | --- |

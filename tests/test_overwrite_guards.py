@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 
 import pytest
 
+from dip import backup
 from dip.cli import main
 
 
@@ -104,3 +106,49 @@ def test_a_directory_in_place_of_the_artifact(tmp_path, capsys):
         (tmp_path / "snap" / "warehouse.db").mkdir()
 
     _damaged(tmp_path, capsys, swap)
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+def test_sidecars_are_protected_when_the_database_is_a_symlink(tmp_path, capsys, suffix):
+    os.symlink(tmp_path / "d" / "warehouse.db", tmp_path / "link.db")
+    _refused(capsys, ["quarantine", "export", "--db", "link.db", "--out", f"d/warehouse.db{suffix}"])
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_backup_checks_the_snapshot_sidecars(tmp_path, capsys, suffix):
+    (tmp_path / "snap").mkdir()
+    os.link(tmp_path / "d" / "warehouse.db", tmp_path / "snap" / f"warehouse.db{suffix}")
+    _refused(capsys, ["backup", "--db", "d/warehouse.db", "--out", "snap"])
+
+
+def test_a_symlink_loop_as_output_is_one_error_line(tmp_path, capsys):
+    os.symlink("loop", tmp_path / "loop")
+    assert main(["quarantine", "export", "--db", "d/warehouse.db", "--out", "loop"]) == 1
+    assert capsys.readouterr().err.startswith("error: ")
+
+
+@pytest.mark.parametrize("existing", ["warehouse.db", "restored.db", "backup", "raw"])
+def test_selftest_will_not_work_on_top_of_existing_files(tmp_path, capsys, existing):
+    before = (tmp_path / "d" / "warehouse.db").read_bytes()
+    work = tmp_path / "d"
+    if existing != "warehouse.db":
+        work = tmp_path / "w"
+        work.mkdir()
+        (work / existing).write_text("mine")
+
+    assert main(["selftest", "--workdir", str(work)]) == 1
+
+    assert "already holds" in capsys.readouterr().err
+    assert (tmp_path / "d" / "warehouse.db").read_bytes() == before
+
+
+def test_a_snapshot_with_a_nonsense_schema_version_is_refused(tmp_path, capsys):
+    def corrupt(manifest):
+        artifact = tmp_path / "snap" / "warehouse.db"
+        conn = sqlite3.connect(artifact)
+        conn.execute("UPDATE etl_schema SET version = 'abc'")
+        conn.commit()
+        conn.close()
+        manifest["database"].update(sha256=backup.sha256(artifact), size=artifact.stat().st_size)
+
+    _damaged(tmp_path, capsys, corrupt)

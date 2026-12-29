@@ -27,9 +27,11 @@ def is_database_file(path: str | Path, db_path: str | Path) -> bool:
     symlinks and hard links are all caught.
     """
     target = Path(path)
-    for suffix in ("", "-wal", "-shm"):
-        own = Path(f"{db_path}{suffix}")
-        if target.resolve() == own.resolve():
+    # SQLite names the sidecars after a symlink's target, not after the link.
+    real = os.path.realpath(db_path)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        own = Path(f"{real}{suffix}")
+        if os.path.realpath(target) == os.path.realpath(own):
             return True
         if target.exists() and own.exists() and os.path.samefile(target, own):
             return True

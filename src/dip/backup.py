@@ -169,7 +169,8 @@ def create(db_path: str | Path, out_dir: str | Path, label: str | None = None) -
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     artifact = out / DB_FILE
-    for path in (artifact, out / MANIFEST_FILE):
+    sidecars = [out / f"{DB_FILE}{suffix}" for suffix in ("-wal", "-shm", "-journal")]
+    for path in (artifact, out / MANIFEST_FILE, *sidecars):
         if db.is_database_file(path, source):
             raise BackupError(f"refusing to write {path}: it is the database itself")
 
@@ -338,7 +339,7 @@ def inspect(backup_dir: str | Path) -> dict[str, object]:
                 )
             except sqlite3.Error as exc:
                 add("integrity_check", False, f"cannot read the artifact as a database: {exc}")
-        except (OSError, OverflowError, ValueError) as exc:
+        except (OSError, OverflowError, TypeError, ValueError) as exc:
             add("artifact_readable", False, f"cannot check the artifact: {exc}")
 
     failed = failures(checks)
