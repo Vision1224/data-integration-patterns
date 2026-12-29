@@ -20,8 +20,6 @@ from dip import timeutil
 from dip.entities import BY_NAME, CUSTOMERS, ORDERS, SPECS, EntitySpec
 from dip.timeutil import format_ts, parse_ts, shift_ts, to_datetime, utcnow_iso
 
-UTC = UTC
-
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
