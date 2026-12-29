@@ -1,9 +1,8 @@
 """Edge cases for timestamp canonicalisation and the entity registry.
 
 These complement ``tests/test_timeutil.py``: offsets at the edges of a day, naive
-values, calendar boundaries and malformed input. Two behaviours the module
-documents are known to be broken; they are pinned as strict xfails so a fix turns
-them into a failure that asks for the mark to be removed.
+values, calendar boundaries and malformed input. One known edge case remains pinned
+as a strict xfail until out-of-range UTC offsets are handled as parse failures.
 """
 
 from __future__ import annotations
@@ -257,7 +256,8 @@ def test_z_suffix_is_rewritten_before_calling_fromisoformat(
 def test_naive_values_are_utc_regardless_of_the_local_timezone() -> None:
     old_tz = os.environ.get("TZ")
     os.environ["TZ"] = "EST5"
-    time.tzset()
+    if hasattr(time, "tzset"):
+        time.tzset()
     try:
         assert format_ts(datetime(2026, 1, 5, 9, 0)) == "2026-01-05T09:00:00.000000Z"
         assert to_datetime("2026-01-05T09:00:00") == datetime(2026, 1, 5, 9, tzinfo=UTC)
@@ -270,7 +270,8 @@ def test_naive_values_are_utc_regardless_of_the_local_timezone() -> None:
             os.environ.pop("TZ", None)
         else:
             os.environ["TZ"] = old_tz
-        time.tzset()
+        if hasattr(time, "tzset"):
+            time.tzset()
 
 
 @pytest.mark.parametrize(
@@ -320,10 +321,6 @@ def test_offsets_outside_the_representable_range_return_none(raw: str) -> None:
     assert parse_ts(raw) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="strftime('%Y') does not zero-pad years below 1000, so the output is not the fixed-width YYYY form",
-)
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -333,6 +330,15 @@ def test_offsets_outside_the_representable_range_return_none(raw: str) -> None:
 )
 def test_years_below_one_thousand_are_zero_padded(raw: str, expected: str) -> None:
     assert parse_ts(raw) == expected
+
+
+def test_format_ts_does_not_delegate_year_padding_to_strftime() -> None:
+    class YearFormatGuard(datetime):
+        def strftime(self, fmt: str) -> str:
+            assert "%Y" not in fmt
+            return super().strftime(fmt)
+
+    assert format_ts(YearFormatGuard(1, 1, 1)) == "0001-01-01T00:00:00.000000Z"
 
 
 def test_specs_are_declared_in_load_order() -> None:
