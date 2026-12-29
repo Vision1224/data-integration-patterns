@@ -12,11 +12,30 @@ Two decisions matter for crash safety:
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
 from pathlib import Path
 from typing import Iterator
 
 BUSY_TIMEOUT_MS = 10_000
+
+
+def is_database_file(path: str | Path, db_path: str | Path) -> bool:
+    """True when writing ``path`` would write over the database or its sidecars.
+
+    Compares resolved paths and, for files that exist, inodes, so ``./``, ``..``,
+    symlinks and hard links are all caught.
+    """
+    target = Path(path)
+    # SQLite names the sidecars after a symlink's target, not after the link.
+    real = os.path.realpath(db_path)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        own = Path(f"{real}{suffix}")
+        if os.path.realpath(target) == os.path.realpath(own):
+            return True
+        if target.exists() and own.exists() and os.path.samefile(target, own):
+            return True
+    return False
 
 
 def connect(path: str | Path) -> sqlite3.Connection:

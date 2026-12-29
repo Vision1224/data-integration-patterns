@@ -19,7 +19,7 @@ python -m dip reconcile --db warehouse.db --source-dir data/raw   # source agree
 python -m dip backup --db warehouse.db --out backups/pre-v2
 python -m dip restore --db restored.db --from backups/pre-v2
 python -m dip selftest         # installation check, ~1s, no network
-python -m pytest               # 219 tests, ~12s
+python -m pytest               # full suite, ~12s
 python examples/release_demo.py      # SIGKILL, recovery, backup, restore, resume
 python examples/crash_recovery.py
 python -m dip.chaos --db warehouse.db --source-dir data/raw --entity orders --batch 2

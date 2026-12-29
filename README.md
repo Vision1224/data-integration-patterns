@@ -13,11 +13,11 @@ whole pipeline is one database file plus a directory of CSV files.
 
 ```
 $ python -m dip generate --out data/raw --version 1
-$ python -m dip run --source-dir data/raw
+$ python -m dip run --source-dir data/raw --batch-size 50
 run run-20260105T090000Z-3f9ac1b2  pipeline=sales  status=succeeded
   extracted 422  loaded 410 (inserted 410, updated 0)  quarantined 10  skipped 2  batches 10
-  customers  scanned  121  extracted  121  loaded  116  quarantined   4  skipped    1
-  orders     scanned  301  extracted  301  loaded  294  quarantined   6  skipped    1
+  customers  scanned  121  extracted  121  loaded  116  quarantined   4  skipped    1  known-bad   0
+  orders     scanned  301  extracted  301  loaded  294  quarantined   6  skipped    1  known-bad   0
 
 $ python -m dip verify
 [PASS] sqlite_integrity                 PRAGMA integrity_check = ok
@@ -122,7 +122,8 @@ python -m dip verify --db restored.db
 | `dip selftest [--workdir DIR] [--json]` | verify this installation end to end |
 
 Exit codes: `0` success, `1` verification failure, `2` pipeline busy (or a restore
-blocked by a live lease), `3` a backup artifact that does not match its manifest.
+blocked by a live lease), `3` a backup artifact that does not match its manifest. Bad input or an unreadable file also prints one `error:` line and exits `1`
+(a damaged backup exits `3`, and an invalid or missing argument exits `2` with the usage text).
 
 ## How the pieces fit
 
@@ -264,7 +265,7 @@ file into place - one atomic switch - before verifying the result.
 
 ```
 $ python -m dip backup --db warehouse.db --out backups/after-v1
-snapshot backups/after-v1  pipeline sales
+snapshot backups/after-v1  (unlabelled)
   sha256  3b4a13bce2fba9d866fe07ccb723581871a0d3c540901452b418dba2fd156635
   size    376832 bytes
   schema  version 3
@@ -323,7 +324,7 @@ pip install -e ".[dev]"
 python -m pytest
 ```
 
-219 tests, no network, no sleeps, no mocks. The recovery suite starts a real
+No network, no sleeps, no mocks in the suite. The recovery suite starts a real
 child process and kills it with `SIGKILL`. The verification suite corrupts the warehouse
 in nine different ways and asserts that the matching check fails, so `dip verify` is not
 a checker that always says yes. The reconciliation suite tampers with a curated value and
@@ -354,7 +355,7 @@ src/dip/
 examples/         quickstart, incremental_and_repair, crash_recovery, release_demo
 scripts/          crash_worker.py - thin wrapper around `python -m dip.chaos`
 docs/             architecture, patterns, operations runbook, release runbook
-tests/            219 deterministic tests
+tests/            deterministic test suite
 ```
 
 ## Design notes and limits

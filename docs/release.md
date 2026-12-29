@@ -24,7 +24,8 @@ dip selftest
 ```
 
 Twelve checks, about a second, no network, everything under a temporary directory that is
-removed afterwards (`--workdir DIR` keeps it, `--json` prints machine-readable output).
+removed afterwards (`--workdir DIR` keeps it and refuses a directory that already holds a
+file it would write, `--json` prints machine-readable output).
 
 | Check | What it proves |
 | --- | --- |
@@ -137,7 +138,8 @@ dip restore --db warehouse.db --from backups/pre-v3
 What it does, in order:
 
 1. Checks the artifact against its manifest (checksum, size, SQLite integrity, foreign
-   keys, counts, schema version). Any mismatch is a refusal - exit `3` - and the target
+   keys, counts, checkpoints) and that this release supports
+   its schema version. Any mismatch is a refusal - exit `3` - and the target
    is untouched.
 2. Refuses to replace a database whose pipeline lease is live - exit `2` - unless
    `--force` is given. The running process holds the old file open, so its work would be
@@ -153,7 +155,7 @@ What it does, in order:
 Restoring into a new path is always safe:
 
 ```bash
-dip restore --db warehouse.db --from backups/pre-v3
+dip restore --db restored.db --from backups/pre-v3
 dip verify --db restored.db
 dip run --db restored.db --source-dir data/raw     # resumes from the snapshot's checkpoint
 ```
@@ -196,10 +198,10 @@ new file.
 
 | Command | `0` | `1` | `2` | `3` |
 | --- | --- | --- | --- | --- |
-| `run` | success | unhandled error | pipeline busy, or superseded | - |
+| `run` | success | bad input or unexpected error | pipeline busy, or superseded | - |
 | `verify` | all checks pass | a check failed | - | - |
 | `reconcile` | reconciled | mismatch | - | - |
-| `backup` | snapshot written and verified | cannot read the database | - | - |
+| `backup` | snapshot written and verified | cannot read the database, or the snapshot fails verification | - | - |
 | `restore` | restored and verified | post-restore check failed | a live lease blocks it | the artifact is not usable |
 | `selftest` | passed | failed | - | - |
 

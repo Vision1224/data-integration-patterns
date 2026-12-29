@@ -1,6 +1,6 @@
 name: ci
 
-# EES #3: reviewed refs only (pull requests, and main itself), read-only token,
+# Reviewed refs only (pull requests, and main itself), read-only token,
 # bounded runtime, immutable action pins. Pull requests into any branch are checked so
 # a stacked PR is verified against its own base.
 on:
@@ -85,6 +85,15 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install --upgrade pip
           "$RUNNER_TEMP/venv/bin/python" -m pip install dist/*.whl
           "$RUNNER_TEMP/venv/bin/dip" --version
+      - name: Bad input gives a short error, not a traceback
+        run: |
+          set +e
+          "$RUNNER_TEMP/venv/bin/dip" run --source-dir no-such-feed 2> "$RUNNER_TEMP/err"
+          code=$?
+          set -e
+          test "$code" -eq 1
+          grep -q "^error: " "$RUNNER_TEMP/err"
+          ! grep -q Traceback "$RUNNER_TEMP/err"
       - name: Installation self-test from the wheel
         run: '"$RUNNER_TEMP/venv/bin/dip" selftest'
       - name: The wheel declares no runtime dependencies
