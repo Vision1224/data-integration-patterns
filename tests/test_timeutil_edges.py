@@ -1,8 +1,7 @@
 """Edge cases for timestamp canonicalisation and the entity registry.
 
 These complement ``tests/test_timeutil.py``: offsets at the edges of a day, naive
-values, calendar boundaries and malformed input. One known edge case remains pinned
-as a strict xfail until out-of-range UTC offsets are handled as parse failures.
+values, calendar boundaries, out-of-range offsets and malformed input.
 """
 
 from __future__ import annotations
@@ -157,6 +156,13 @@ def test_shift_ts_crosses_calendar_boundaries(
         "2026-00-05T00:00:00Z",
         "2026-02-30T00:00:00Z",
         "2026-01-05T24:00:00Z",
+        "2026-01-05 24:00",
+        "2026-01-24T24:00",
+        "2024-02-24 24:00",
+        "2026-01-05124:00",
+        "2026-W02-1524:00",
+        "20260105T240000Z",
+        "2026-W02-1T24:00:00",
         "2026-01-05T09:60:00Z",
         "2026-01-05T09:00:60Z",
         "2026-01-05T09:00:00+25:00",
@@ -306,10 +312,6 @@ def test_utcnow_iso_is_canonical_and_close_to_now() -> None:
     assert abs((parsed - datetime.now(UTC)).total_seconds()) < 60
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an offset that pushes the instant outside year 1..9999 raises OverflowError; parse_ts promises None",
-)
 @pytest.mark.parametrize(
     "raw",
     [
@@ -446,3 +448,7 @@ def test_specs_compare_and_hash_by_value() -> None:
     assert duplicate == CUSTOMERS
     assert hash(duplicate) == hash(CUSTOMERS)
     assert len({CUSTOMERS, duplicate}) == 1
+
+
+def test_an_aware_datetime_outside_the_representable_range_returns_none() -> None:
+    assert parse_ts(datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1)))) is None
