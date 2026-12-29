@@ -216,3 +216,12 @@ def test_read_source_accepts_a_multiline_name_on_an_extra_column(tmp_path) -> No
     header, row = path.read_bytes().split(b"\r\n", 1)
     path.write_bytes(header + b',"note\n(optional)"\r\n' + row)
     assert len(read_source(path, CUSTOMERS)) == 1
+
+
+def test_read_source_rejects_an_unclosed_header_quote_before_quoted_data(tmp_path) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    header, row = path.read_bytes().split(b"\r\n", 1)
+    quoted = b'"' + row.rstrip(b"\r\n").replace(b",", b'","') + b'"\r\n'
+    path.write_bytes(header + b',"note\r\n' + quoted)
+    with pytest.raises(ValueError, match="line break in the header"):
+        read_source(path, CUSTOMERS)
