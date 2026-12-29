@@ -32,8 +32,6 @@ _FALLBACK_FORMATS = (
     "%d-%b-%Y %H:%M:%S",
 )
 
-# Python 3.14 reads "24:00" as the next day's midnight; older versions reject it.
-_HOUR_24 = re.compile(r"\d{4}(?:-?\d\d-?\d\d|-?W\d\d(?:-?\d)?)\D24")
 
 
 def utcnow() -> datetime:
@@ -79,11 +77,11 @@ def to_datetime(text: str) -> datetime | None:
     current fixed-width form, so values written before the precision upgrade stay
     readable without a rewrite.
     """
-    if _HOUR_24.match(text):
-        return None
     candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
     try:
         value = datetime.fromisoformat(candidate)
+        if _written_as_hour_24(candidate, value):
+            return None
     except ValueError:
         for fmt in _FALLBACK_FORMATS:
             try:
@@ -99,6 +97,25 @@ def to_datetime(text: str) -> datetime | None:
         return value.astimezone(timezone.utc)
     except OverflowError:  # the offset pushes the instant outside year 1..9999
         return None
+
+
+def _written_as_hour_24(text: str, value: datetime) -> bool:
+    """Whether *value* is midnight only because *text* said "24:00".
+
+    Python 3.14 reads that as the next day; older versions reject it. A "24" was the
+    hour if writing 23 in its place gives exactly one hour earlier.
+    """
+    if (value.hour, value.minute, value.second, value.microsecond) != (0, 0, 0, 0):
+        return False
+    for found in re.finditer("(?=24)", text):
+        start = found.start()
+        try:
+            earlier = datetime.fromisoformat(f"{text[:start]}23{text[start + 2 :]}")
+        except ValueError:
+            continue
+        if value.replace(tzinfo=None) - earlier.replace(tzinfo=None) == timedelta(hours=1):
+            return True
+    return False
 
 
 def shift_ts(canonical: str, seconds: int) -> str:
