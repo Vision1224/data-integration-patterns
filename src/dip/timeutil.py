@@ -43,7 +43,9 @@ def utcnow_iso() -> str:
 def format_ts(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime(CANONICAL_FORMAT)
+    value = value.astimezone(timezone.utc)
+    year = f"{value.year:04d}"
+    return year + value.strftime(CANONICAL_FORMAT[2:])
 
 
 def parse_ts(raw: object) -> str | None:
