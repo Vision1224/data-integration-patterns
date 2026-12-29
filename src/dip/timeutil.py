@@ -14,6 +14,7 @@ Dropping the fraction is what allowed a lost update in the first place.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 CANONICAL_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -30,6 +31,9 @@ _FALLBACK_FORMATS = (
     "%d-%b-%Y",
     "%d-%b-%Y %H:%M:%S",
 )
+
+# Python 3.14 reads "24:00" as the next day's midnight; older versions reject it.
+_HOUR_24 = re.compile(r"\d{4}(?:-?\d\d-?\d\d|-?W\d\d(?:-?\d)?)\D24")
 
 
 def utcnow() -> datetime:
@@ -57,7 +61,10 @@ def parse_ts(raw: object) -> str | None:
     if raw is None:
         return None
     if isinstance(raw, datetime):
-        return format_ts(raw)
+        try:
+            return format_ts(raw)
+        except OverflowError:
+            return None
     text = str(raw).strip()
     if not text:
         return None
@@ -72,6 +79,8 @@ def to_datetime(text: str) -> datetime | None:
     current fixed-width form, so values written before the precision upgrade stay
     readable without a rewrite.
     """
+    if _HOUR_24.match(text):
+        return None
     candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
     try:
         value = datetime.fromisoformat(candidate)
@@ -86,7 +95,10 @@ def to_datetime(text: str) -> datetime | None:
             return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError:  # the offset pushes the instant outside year 1..9999
+        return None
 
 
 def shift_ts(canonical: str, seconds: int) -> str:

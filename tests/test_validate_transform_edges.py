@@ -661,7 +661,17 @@ def test_amount_boundaries(
         assert issues[0].message == message
 
 
-@pytest.mark.parametrize("currency", sorted(SUPPORTED_CURRENCIES))
+# Written out so that dropping a currency or status from the code fails here.
+EXPECTED_CURRENCIES = {"AUD", "BRL", "CAD", "CHF", "EUR", "GBP", "INR", "JPY", "SEK", "USD"}
+EXPECTED_STATUSES = {"cancelled", "delivered", "paid", "pending", "refunded", "shipped"}
+
+
+def test_the_supported_currencies_and_statuses_are_the_expected_ones() -> None:
+    assert set(SUPPORTED_CURRENCIES) == EXPECTED_CURRENCIES
+    assert set(ORDER_STATUSES) == EXPECTED_STATUSES
+
+
+@pytest.mark.parametrize("currency", sorted(EXPECTED_CURRENCIES))
 def test_every_supported_currency_is_accepted(currency: str) -> None:
     assert validate("orders", order_record_raw(currency=currency), customer_context()) == []
 
@@ -682,7 +692,7 @@ def test_currency_boundaries(currency: str | None, message: str) -> None:
     assert issues[0].message == message
 
 
-@pytest.mark.parametrize("status", sorted(ORDER_STATUSES))
+@pytest.mark.parametrize("status", sorted(EXPECTED_STATUSES))
 def test_every_supported_status_is_accepted(status: str) -> None:
     assert validate("orders", order_record_raw(status=status), customer_context()) == []
 
@@ -771,6 +781,7 @@ def test_every_declared_segment_is_accepted_by_validation() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="rstrip('.') strips the dot the alias table keys on, so 'U.S.' and 'U.S.A.' never match",
 )
 @pytest.mark.parametrize(
@@ -782,6 +793,7 @@ def test_dotted_us_aliases_are_recognised(raw: str, expected: str) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="an explicit minus inside accounting parentheses is negated twice and becomes positive",
 )
 def test_accounting_parentheses_do_not_flip_an_explicit_minus() -> None:
@@ -790,6 +802,7 @@ def test_accounting_parentheses_do_not_flip_an_explicit_minus() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="non-numeric characters are stripped, so malformed money becomes a different number",
 )
 @pytest.mark.parametrize("raw", ["1e3", "12abc34", "(45.10"])
@@ -799,6 +812,7 @@ def test_malformed_money_is_not_reinterpreted(raw: str) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="two non-ASCII letters are returned as an ISO alpha-2 code and pass validation",
 )
 @pytest.mark.parametrize("raw", ["日本", "ÜS"])
@@ -808,6 +822,7 @@ def test_non_ascii_country_is_not_an_iso_code(raw: str) -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="isalpha() accepts non-ASCII letters, so a two-character non-ASCII country passes validation",
 )
 def test_non_ascii_country_fails_validation() -> None:
@@ -818,6 +833,7 @@ def test_non_ascii_country_fails_validation() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="EMAIL_RE allows consecutive dots in the domain, so 'a@b..de' passes validation",
 )
 def test_consecutive_dots_in_the_email_domain_are_rejected() -> None:

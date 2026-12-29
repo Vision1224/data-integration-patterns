@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixes
+
+* A timestamp whose UTC offset pushes it outside years 1 to 9999 is quarantined
+  instead of stopping the run with `OverflowError`.
+* `24:00` is rejected on every Python version. Python 3.14 read it as the next
+  day.
+
 ## [1.1.0] - 2026-12-28
 
 First published release. The package has carried 1.1.0 since the release checks
