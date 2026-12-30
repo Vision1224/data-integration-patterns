@@ -76,6 +76,7 @@ class _LineTracker:
         self.line_number = 0
         self.start: int | None = None
         self.exhausted = False
+        self.record: list[str] = []
 
     def __iter__(self):
         return self
@@ -89,6 +90,8 @@ class _LineTracker:
         self.line_number += 1
         if self.start is None and line not in _BLANK_LINES:
             self.start = self.line_number
+        if self.start is not None:
+            self.record.append(line)
         return line
 
 
@@ -102,6 +105,20 @@ def _check_header(path: Path) -> None:
             next(csv.reader(handle, strict=True), None)
         except csv.Error as exc:
             raise ValueError(f"{path.name}: bad header, check for an unclosed quote ({exc})") from exc
+
+
+def _check_quoting(path: Path, start_line: int, tracker: _LineTracker) -> None:
+    """Re-parse strictly a record that ran over several lines or into the end of the file.
+
+    A valid multi-line value passes. A stray quote does not, whether it ran to the end or
+    was "closed" by the opening quote of a later value.
+    """
+    if len(tracker.record) < 2 and not tracker.exhausted:
+        return
+    try:
+        list(csv.reader(tracker.record, strict=True))
+    except csv.Error as exc:
+        raise ValueError(f"{path.name}: line {start_line}: unclosed quote ({exc})") from exc
 
 
 def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
@@ -124,14 +141,15 @@ def read_source(path: Path, spec: EntitySpec) -> list[RawRow]:
         if missing:
             raise ValueError(f"{path.name}: missing required columns {missing}")
         tracker.start = None
+        tracker.record.clear()
         for payload in reader:
             start_line = tracker.start if tracker.start is not None else reader.line_num
             tracker.start = None
-            # A record that needed the end of the file to finish has an unclosed quote.
-            # If it still looks complete, the rows it swallowed would vanish unnoticed; a
-            # short record is left for quarantine to report.
-            if tracker.exhausted and all(payload[c] is not None for c in spec.required_columns):
-                raise ValueError(f"{path.name}: line {start_line}: unclosed quote")
+            # A stray quote swallows later rows. A short record is left for quarantine to
+            # report; one that still looks complete would lose those rows unnoticed.
+            if all(payload[c] is not None for c in spec.required_columns):
+                _check_quoting(path, start_line, tracker)
+            tracker.record.clear()
             rows.append(
                 RawRow(
                     entity=spec.name,

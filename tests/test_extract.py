@@ -248,3 +248,15 @@ def test_read_source_accepts_a_last_line_without_a_newline(tmp_path) -> None:
     path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
     path.write_bytes(path.read_bytes().rstrip(b"\r\n"))
     assert len(read_source(path, CUSTOMERS)) == 1
+
+
+def test_read_source_rejects_an_unclosed_quote_closed_by_a_later_value(tmp_path) -> None:
+    columns = list(CUSTOMERS.columns)
+    rows = [[customer_row(k, "2026-01-05T09:00:00Z")[c] for c in columns] for k in ("C1", "C2", "C3")]
+    rows[0].append('"oops')
+    rows[1].append('"ok"')
+    lines = [",".join(columns + ["note"])] + [",".join(row) for row in rows]
+    path = tmp_path / CUSTOMERS.source_file
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
+    with pytest.raises(ValueError, match="line 2: unclosed quote"):
+        read_source(path, CUSTOMERS)
