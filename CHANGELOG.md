@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   run with an error instead of reporting success with nothing loaded.
 * So does an unclosed quote in the header, which turned the whole file into one
   column name.
+* A stray quote in a data row that leaves the file invalid CSV, and the row
+  looking complete, now stops the run. Before, later rows were dropped without a
+  trace. If a later quote is directly followed by a comma or line break (for example
+  `6"`, or a quoted value starting with a comma), it can close the stray quote
+  into valid CSV, which cannot be detected.
 * A timestamp whose UTC offset pushes it outside years 1 to 9999 is quarantined
   instead of stopping the run with `OverflowError`.
 * `24:00` is rejected on every Python version. Python 3.14 read it as the next
