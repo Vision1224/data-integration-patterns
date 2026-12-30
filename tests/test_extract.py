@@ -226,3 +226,25 @@ def test_read_source_rejects_an_unclosed_header_quote_before_quoted_data(tmp_pat
     path.write_bytes(header + b',"note\r\n' + quoted)
     with pytest.raises(ValueError, match="unclosed quote"):
         read_source(path, CUSTOMERS)
+
+
+@pytest.mark.parametrize("tail", ["note", "updated_at"])
+def test_read_source_rejects_an_unclosed_quote_that_hides_later_rows(tmp_path, tail) -> None:
+    columns = [c for c in CUSTOMERS.columns if c != "updated_at"] + ["updated_at"]
+    header = columns + (["note"] if tail == "note" else [])
+    rows = [[customer_row(key, "2026-01-05T09:00:00Z")[c] for c in columns] for key in ("C1", "C2")]
+    lines = [",".join(header), ",".join(rows[0]) + ",ok" * (tail == "note"), ",".join(rows[1])]
+    if tail == "note":
+        lines = [lines[0], ",".join(rows[0]) + ',"see', lines[2] + ",ok"]
+    else:
+        lines = [lines[0], ",".join(rows[0][:-1]) + ',"' + rows[0][-1], lines[2]]
+    path = tmp_path / CUSTOMERS.source_file
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="")
+    with pytest.raises(ValueError, match="line 2: unclosed quote"):
+        read_source(path, CUSTOMERS)
+
+
+def test_read_source_accepts_a_last_line_without_a_newline(tmp_path) -> None:
+    path = write_customers(tmp_path, [customer_row("C1", "2026-01-05T09:00:00Z")])
+    path.write_bytes(path.read_bytes().rstrip(b"\r\n"))
+    assert len(read_source(path, CUSTOMERS)) == 1

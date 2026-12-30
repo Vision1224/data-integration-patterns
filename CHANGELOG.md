@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   run with an error instead of reporting success with nothing loaded.
 * So does an unclosed quote in the header, which turned the whole file into one
   column name.
+* An unclosed quote in a data row that leaves the row looking complete now stops
+  the run. Before, every row after it was dropped without a trace.
 * A timestamp whose UTC offset pushes it outside years 1 to 9999 is quarantined
   instead of stopping the run with `OverflowError`.
 * `24:00` is rejected on every Python version. Python 3.14 read it as the next
