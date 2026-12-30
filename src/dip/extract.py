@@ -111,8 +111,9 @@ def _check_quoting(path: Path, start_line: int, tracker: _LineTracker) -> None:
     """Re-parse strictly a record that ran over several lines or into the end of the file.
 
     A valid multi-line value passes. A stray quote does not, whether it ran to the end or
-    was "closed" by the opening quote of a later value. If a comma or line break follows
-    that quote the result is valid CSV, which no parser can tell from a real value.
+    was "closed" by the opening quote of a later value. Any later quote
+    directly followed by a comma or line break also closes it, and the result is valid
+    CSV, which no parser can tell from a real value.
     """
     if len(tracker.record) < 2 and not tracker.exhausted:
         return
