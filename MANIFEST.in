@@ -1,0 +1,2 @@
+# The sdist would otherwise carry test files without their conftest and fixtures.
+prune tests

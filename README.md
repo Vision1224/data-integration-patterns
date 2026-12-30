@@ -294,7 +294,7 @@ keeps increasing and a writer fenced out before the restore stays fenced out aft
 
 ```bash
 dip selftest                    # installation and end-to-end behaviour, ~1 second
-python examples/release_demo.py # SIGKILL, recovery, snapshot, restore, resume
+python examples/release_demo.py # from a checkout: SIGKILL, recovery, snapshot, restore, resume
 python examples/crash_recovery.py
 ```
 
@@ -304,7 +304,7 @@ warehouse verifies, the source reconciles, the snapshot is verifiable, the resto
 reproduces the warehouse, and a run on the restored copy writes nothing new.
 
 `examples/release_demo.py` writes `evidence.json` with the numbers it observed and exits
-non-zero if any assertion fails. See [docs/release.md](docs/release.md) for the full
+non-zero if any assertion fails. See [docs/release.md](https://github.com/Vision1224/data-integration-patterns/blob/main/docs/release.md) for the full
 release runbook.
 
 ## Synthetic data
@@ -392,11 +392,11 @@ tests/            deterministic test suite
 
 ## Documentation
 
-* [docs/architecture.md](docs/architecture.md) - schema, transaction boundaries, data flow
-* [docs/patterns.md](docs/patterns.md) - each pattern, the problem it solves, where it lives
-* [docs/operations.md](docs/operations.md) - runbook for interrupted runs, poison records, backfills
-* [docs/release.md](docs/release.md) - installation, reconciliation gate, backup and restore, release checklist
+* [docs/architecture.md](https://github.com/Vision1224/data-integration-patterns/blob/main/docs/architecture.md) - schema, transaction boundaries, data flow
+* [docs/patterns.md](https://github.com/Vision1224/data-integration-patterns/blob/main/docs/patterns.md) - each pattern, the problem it solves, where it lives
+* [docs/operations.md](https://github.com/Vision1224/data-integration-patterns/blob/main/docs/operations.md) - runbook for interrupted runs, poison records, backfills
+* [docs/release.md](https://github.com/Vision1224/data-integration-patterns/blob/main/docs/release.md) - installation, reconciliation gate, backup and restore, release checklist
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+MIT - see [LICENSE](https://github.com/Vision1224/data-integration-patterns/blob/main/LICENSE).

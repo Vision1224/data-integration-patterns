@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 
 import pytest
@@ -250,6 +251,14 @@ def test_invisible_characters_in_keys_are_rejected(invisible: str) -> None:
     assert invisible not in str(exc_info.value)
 
 
+def _cpu_seconds(text: str, keys: int) -> float:
+    start = time.process_time()
+    parsed = parse_connection_string(text)
+    elapsed = time.process_time() - start
+    assert len(parsed) == keys
+    return elapsed
+
+
 def test_linear_time_scaling() -> None:
     small = ";".join(f"K{i}=V{i}" for i in range(100_000))
     large = ";".join(f"K{i}=V{i}" for i in range(800_000))
@@ -257,14 +266,15 @@ def test_linear_time_scaling() -> None:
     # Warm up so timings reflect parsing rather than first-call overhead.
     parse_connection_string("A=1;B=2")
 
-    t0 = time.perf_counter()
-    small_res = parse_connection_string(small)
-    t_small = time.perf_counter() - t0
+    # A single wall-clock pair is noisy on a shared runner. Count CPU time only, keep
+    # the collector out, alternate the sizes and take the fastest of three each.
+    gc.collect()
+    gc.disable()
+    try:
+        pairs = [(_cpu_seconds(small, 100_000), _cpu_seconds(large, 800_000)) for _ in range(3)]
+    finally:
+        gc.enable()
+    t_small = min(pair[0] for pair in pairs)
+    t_large = min(pair[1] for pair in pairs)
 
-    t1 = time.perf_counter()
-    large_res = parse_connection_string(large)
-    t_large = time.perf_counter() - t1
-
-    assert len(small_res) == 100_000
-    assert len(large_res) == 800_000
     assert t_large < 16 * t_small

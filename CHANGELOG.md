@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - unreleased
+
 ### Fixes
 
 * A source file with no header row (for example a zero-byte export) stops the
@@ -21,6 +23,17 @@ All notable changes to this project are documented here. The format follows
   instead of stopping the run with `OverflowError`.
 * `24:00` is rejected on every Python version. Python 3.14 read it as the next
   day.
+* Timestamps before year 1000 are written with four digits on every platform.
+* A quarantine listing with a limit of zero returns nothing instead of every row.
+* A replayed quarantine row that is rejected again no longer keeps its old
+  resolution time and run.
+
+### Packaging
+
+* The license is declared as the SPDX expression `MIT`; building needs
+  setuptools 77 or newer.
+* Added project links and classifiers, made README links absolute, and left the
+  test files out of the source distribution.
 
 ## [1.1.0] - 2026-12-28
 
